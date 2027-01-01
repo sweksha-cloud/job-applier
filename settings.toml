@@ -13,11 +13,13 @@ send_unread = []
 feed = "https://sweksha-cloud.github.io/internship-radar/postings.json"
 sites = ["greenhouse", "lever", "ashby"]
 roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE"]
-seasons = ["Summer 2027"]
+seasons = []                  # empty means any term
 include_places = []
 exclude_companies = []
 exclude_title_words = ["phd", "master's", "senior", "unpaid"]
 max_age_days = 21
+# A role posted all year: wait this long after applying, then ask before applying again.
+again_after_days = 180
 
 [ai]
 # "auto" uses the Claude API when a key or sign-in exists, otherwise the signed-in claude command.

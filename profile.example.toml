@@ -38,6 +38,13 @@ in_office = ""
 own_housing = ""
 how_heard = "Job board | Other"   # tries each in order when it's a dropdown
 
+# When you could start, by term. Anything missing here is asked.
+[preferences.start_dates]
+"summer 2027" = "June 1, 2027"
+"fall 2027" = "August 20, 2027"
+"winter 2028" = "December 20, 2027"
+"spring 2028" = "December 20, 2027"
+
 [resumes]
 # role type = path to the PDF. "default" is used when a type has no resume.
 default = ""

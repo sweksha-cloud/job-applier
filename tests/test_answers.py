@@ -154,3 +154,12 @@ def test_pay_is_open_in_words_and_the_minimum_in_number_boxes():
     assert pay("What are your salary expectations?").value == "Open"
     assert pay("Desired hourly rate").value == pay("Desired pay", number=True).value == "30"
     assert pay("Desired hourly rate", posting="Great pay!").ask and pay("Expected annual salary", number=True).ask
+
+
+def test_studying_and_resident_lists():
+    profile = {**PROFILE, "education": {"major": "Computer Science"}, "facts": {"us_citizen": "No", "permanent_resident": "Yes"}}
+    assert answer("Are you pursuing a degree in Computer Science, Computer Engineering, or equivalent major?", profile=profile).value == "Yes"
+    assert answer("Are you pursuing a Master's degree in Computer Science?", profile=profile) is None
+    assert answer("Are you pursuing a degree in Biology?", profile=profile).ask
+    assert answer("Are you one of the following: U.S. Citizen or National. U.S. Lawful Permanent Resident. Refugee.", profile=profile).value == "Yes"
+    assert answer("Are you a national, citizen, or permanent resident of Cuba, Iran or Syria?", profile=profile).ask

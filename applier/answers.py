@@ -4,6 +4,7 @@ Every rule returns the approved answer, or a reason to ask you. Nothing here gue
 """
 import re
 from dataclasses import dataclass, field
+from datetime import date, datetime
 
 
 @dataclass
@@ -47,6 +48,7 @@ EDUCATION = [
     (r"(expected |anticipated )?graduation (date|month|year)|when (do|will) you graduate", "graduation"),
 ]
 PREFERENCES = [
+    (r"^what (months?|month\(s\)) (are|can|could) you (available )?(to )?start", "start_date"),
     (r"(earliest|available|desired|preferred).*start date|when (can|could) you start", "start_date"),
     (r"(desired|expected).*(pay|rate|salary|compensation)|(pay|salary|compensation) expectation", "pay"),
     (r"^how did you (first )?(hear|find|learn)", "how_heard"),
@@ -86,7 +88,7 @@ def give(field, value, source):
         # "Job board | Other" means: try Job board first, then Other
         option = next((o for o in (pick(field.options, v) for v in value.split("|")) if o), None)
         if option is None:
-            return Answer(ask=f"none of the choices clearly matches your saved answer ({source})")
+            return Answer(source=source, ask=f"none of the choices clearly matches your saved answer ({source})")
         value = [option] if field.kind == "choices" else option
     elif isinstance(value, str):
         value = value.split("|")[0].strip()
@@ -139,16 +141,72 @@ def lowest_hourly(posting):
     text, rates = re.sub(r"\s+", " ", posting), []
     for found in re.finditer(r"\$\s?(\d{2,3}(?:\.\d{1,2})?)(?![\d,.]*\d)(?!\s?(?:k|m|b|million|billion)\b)", text, re.I):
         before, after = text[max(0, found.start() - 60): found.start()].lower(), text[found.end(): found.end() + 40].lower()
-        hourly = re.search(r"hour|/ ?hr|p/h|per hr", before + after)
+        hourly = re.search(r"hour|/ ?hr|p/h|per hr", before + after) or re.search(r"compensation|pay (rate|range)|\brate\b|wage", before)
         other = re.search(r"stipend|meal|lunch|bonus|allowance|reimburs|credit|gift", before[-30:] + after[:25].split("$")[0]) or re.match(r"[^$]{0,12}(day|week|month|year|annual)", after)
         if hourly and not other and 10 <= float(found[1]) <= 150:
             rates.append(float(found[1]))
     return f"{min(rates):.2f}".removesuffix(".00") if rates else ""
 
 
+def in_range(options, amount):
+    """The choice whose range holds the amount, like "$40,000-$50,000"."""
+    for option in options:
+        ends = [float(n.replace(",", "")) * (1000 if k else 1) for n, k in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s?(k\b)?", option.lower())]
+        if len(ends) == 2 and ends[0] <= amount <= ends[1] or len(ends) == 1 and re.search(r"\+|over|more|above", option.lower()) and amount >= ends[0]:
+            return option
+    return None
+
+
+def start_answer(field, given, start):
+    """When the form lists months, every one from your start date on works."""
+    if not field.options or not given.ask:
+        return given
+    day = month(start)
+    later = [o for o in field.options if day and month(o) and month(o) >= day]
+    if not later:
+        return Answer(ask="none of these months fit your start date")
+    return Answer(later if field.kind == "choices" else later[0], "on or after your start date")
+
+
+def month(text):
+    found = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*?\b(20\d\d)\b", text.lower())
+    return (int(found[2]), ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].index(found[1])) if found else None
+
+
+def start_for(term, wants, today=None):
+    """Your start date for a term. Without a year, the next one coming up."""
+    dates = wants.get("start_dates", {})
+    if not dates or not term:
+        return wants.get("start_date", "")
+    if term in dates:
+        return dates[term]
+    today = (today or date.today())
+    coming = [d for name, d in dates.items() if name.split()[0] == term and datetime.strptime(d, "%B %d, %Y").date() >= today]
+    return min(coming, key=lambda d: datetime.strptime(d, "%B %d, %Y"), default="")
+
+
+def settle(field, given, profile, posting, term):
+    """Some saved answers depend on the job: pay, start month, and when you have to be done."""
+    if given.source == "preferences.pay":
+        return pay_answer(field, given, posting)
+    if given.source == "preferences.start_date":
+        start = start_for(term, profile["preferences"])
+        if not start:
+            return Answer(ask="no start date saved for this term")
+        return start_answer(field, given, start) if field.options else Answer(start, f"start date for {term or 'any term'}")
+    if given.source == "preferences.end_date" and not term.startswith("summer"):
+        return Answer(ask="your saved end date is for summer, and this may be another term")
+    return given
+
+
 def pay_answer(field, given, posting):
     """Keeps "Open" where words are fine. Where a number is needed, gives the lowest rate in the posting."""
     label = field.label.lower()
+    if field.options and given.ask and not re.search(r"month|week", field.label.lower()):
+        rate = lowest_hourly(posting)
+        yearly = "," in " ".join(field.options) or re.search(r"\d\s?k\b", " ".join(field.options).lower())
+        option = rate and in_range(field.options, float(rate) * (2080 if yearly else 1))
+        return Answer(option, "lowest rate in the posting" + (", as a full year" if yearly else "")) if option else given
     if field.options or not given.value or re.search(r"\d", str(given.value)):
         return given
     if not field.number and not re.search(r"hourly|per hour|\bnumber|numeric|\$|\busd\b|amount|how much", label):
@@ -189,6 +247,10 @@ def from_rules(field, profile, store, company=""):
     contact, facts = profile.get("contact", {}), profile.get("facts", {})
     contact = {**contact, "preferred_name": contact.get("preferred_name") or contact.get("first_name", ""),
                "full_name": f"{contact.get('first_name', '')} {contact.get('last_name', '')}".strip()}
+    studying = re.search(r"^are you (currently )?(pursuing|enrolled in|working toward|studying)( an?)? .*degree in (.+)", text)
+    if studying and not re.search(r"master|phd|doctora|graduate degree|\bnot\b", text):
+        major = profile.get("education", {}).get("major", "").lower()
+        return give(field, "Yes", "education.major") if major and major in studying[4] else Answer(ask="asks about your major")
     for rules, section, values in ((CONTACT, "contact", contact), (EDUCATION, "education", profile.get("education", {})),
                                    (PREFERENCES, "preferences", profile.get("preferences", {}))):
         for pattern, key in rules:
@@ -214,6 +276,8 @@ def from_rules(field, profile, store, company=""):
         if re.search(r"^are you a (u\.?s\.?|united states) citizen or (a )?((u\.?s\.?|lawful) )?permanent resident\??$", text):
             both = (facts.get("us_citizen", ""), facts.get("permanent_resident", ""))
             return give(field, "Yes" if "Yes" in both else "No" if both == ("No", "No") else "", "facts.us_citizen + facts.permanent_resident")
+        if re.match(r"are you (one|any) of the following", text) and "permanent resident" in text and not re.search(r"\bnot\b|belarus|iran|syria|cuba", text):
+            return give(field, "Yes" if "Yes" in (facts.get("us_citizen"), facts.get("permanent_resident")) else "", "facts.us_citizen + facts.permanent_resident")
         return Answer(ask="asks about citizenship")
     if re.search(r"clearance|export control|itar|criminal|convicted|non-?compete|drug (test|screen)", text):
         return Answer(ask="legal or background question")

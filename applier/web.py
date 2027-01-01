@@ -1,6 +1,7 @@
 """A small page for reviewing applications. Only reachable from this computer."""
 import html
 import json
+import re
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -79,6 +80,8 @@ def job_page(row, token):
     buttons = []
     if row["status"] == "needs_you" and packet.get("fields"):
         buttons.append("<button class=main name=do value=save>Save answers</button>")
+    if row["status"] == "needs_you" and not row["approved"] and re.search("you applied to", row["reason"] or ""):
+        buttons.append("<button class=main name=do value=again>Apply anyway</button>")
     if row["status"] == "practiced":
         buttons.append("<button class=main name=do value=ready>Looks right, queue it to send</button>")
     if row["status"] not in ("submitted", "applied_by_you"):
@@ -156,6 +159,8 @@ def serve(settings, port=8787):
                 return self.reply("Not found", code=404)
             if do == "save" and row["status"] == "needs_you":
                 save(store, row, form)
+            elif do == "again" and row["status"] == "needs_you":
+                store.approve(row["key"])
             elif do == "ready" and row["status"] == "practiced":
                 store.set(row["key"], "ready", "you approved it")
             elif do in ("applied_by_you", "dismissed") and row["status"] != "submitted":

@@ -7,6 +7,8 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from . import repeats
+
 # Each entry is applied once, in order. Only add to the end, and only add tables and columns:
 # after a rollback the older program has to work with the newer database.
 MIGRATIONS = ["""
@@ -24,6 +26,9 @@ alter table runs add column version text default '';
 create table steps (at text, key text, step text, seconds real, ok int);
 create index steps_key on steps (key);
 create index events_at on events (at);
+""", """
+alter table jobs add column term text default '';
+alter table jobs add column approved int default 0;
 """]
 # found -> skipped | needs_you | ready -> practiced | submitting -> submitted | unsure
 DONE = ("submitting", "submitted", "unsure", "applied_by_you", "dismissed")
@@ -66,17 +71,44 @@ class Store:
             return self.db.execute("select * from jobs where status=? order by updated desc", (status,)).fetchall()
         return self.db.execute("select * from jobs order by updated desc").fetchall()
 
-    def add(self, job):
-        """True if the job is new. The same role under a second link counts as the same job."""
-        if self.get(job["key"]):
+    def add(self, job, again_after=180):
+        """True if the job is new to you. See repeats.py for what counts as the same one."""
+        job = {"term": "", **job}
+        row = self.get(job["key"])
+        if row and not row["term"] and job["term"] and row["status"] not in repeats.APPLIED:
+            with self.db:
+                self.db.execute("update jobs set term=? where key=?", (job["term"], job["key"]))
+        company = repeats.company_name(job["company"])
+        rows = [r for r in self.db.execute("select * from jobs") if r["key"].split("@")[0] == job["key"] or repeats.company_name(r["company"]) == company]
+        verdict, why = repeats.check(job, rows, again_after)
+        if verdict == "skip":
             return False
-        for row in self.db.execute("select company, title from jobs"):
-            if same_text(row["company"]) == same_text(job["company"]) and same_text(row["title"]) == same_text(job["title"]):
+        key = job["key"]
+        if row:
+            # the same link, but a new chance: it gets its own entry and the old one stays as history
+            key = f"{key}@{(job['term'] or now()[:10]).replace(' ', '-')}"
+            if self.get(key):
                 return False
         with self.db:
-            self.db.execute("insert into jobs(key,company,title,url,role,site,status,created,updated) values(?,?,?,?,?,?,?,?,?)",
-                            (job["key"], job["company"], job["title"], job["url"], job["role"], job["site"], "found", now(), now()))
+            self.db.execute("insert into jobs(key,company,title,url,role,site,status,reason,term,created,updated) values(?,?,?,?,?,?,?,?,?,?,?)",
+                            (key, job["company"], job["title"], job["url"], job["role"], job["site"], "needs_you" if verdict else "found", why, job["term"], now(), now()))
         return True
+
+    def similar(self, job, again_after=180):
+        """Why you should look before this one goes out, now that others may have been sent since it was found."""
+        if job["approved"]:
+            return ""
+        mine = {**dict(job), "key": job["key"].split("@")[0]}
+        rows = [r for r in self.all() if r["key"] != job["key"] and r["status"] in repeats.APPLIED]
+        return repeats.check(mine, rows, again_after)[1]
+
+    def approve(self, key):
+        """You want this one even though it looks like a repeat."""
+        row = self.get(key)
+        fields = json.loads(row["packet"] or "{}").get("fields", [])
+        with self.db:
+            self.db.execute("update jobs set approved=1 where key=?", (key,))
+        self.set(key, "ready" if fields and not any(f["ask"] for f in fields) else "found", "you said to go ahead")
 
     def set(self, key, status, reason="", packet=None, screenshot=None):
         with self.db:

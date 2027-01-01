@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(os.environ.get("APPLIER_HOME") or Path(__file__).resolve().parent.parent)
 NEEDED = {
     "run": ["mode", "daily_limit", "max_prepared_per_run", "send_unread"],
-    "jobs": ["feed", "sites", "roles", "seasons", "include_places", "exclude_companies", "exclude_title_words", "max_age_days"],
+    "jobs": ["feed", "sites", "roles", "seasons", "include_places", "exclude_companies", "exclude_title_words", "max_age_days", "again_after_days"],
     "ai": ["backend", "model", "effort"],
     "notes": ["list", "embeddings"],
 }

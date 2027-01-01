@@ -24,6 +24,18 @@ flowchart LR
 - **Written answers.** The router looks at your note headings and picks what to search for. The writer has to attach an exact quote to every claim. Plain code checks that each quote exists and that every number is in one, then a second AI looks for anything exaggerated.
 - **Submitting.** The job is marked before the click, so a crash can't send it twice. It only counts as sent if the site says so. Otherwise it's listed under "Check these" and never retried.
 
+**Repeats.** Companies post the same internship every term, and some leave one up all year, so "never apply twice" isn't quite right.
+
+| The new posting is | What happens |
+|---|---|
+| The same role and term, even with a new link or wording | Skipped |
+| The same role in another term | Treated as new |
+| The same role with no term listed, less than six months after applying | Skipped |
+| The same, after six months | Asks me, with the date I applied |
+| Close to one I applied to, like another team | Asks me |
+
+The wait is `again_after_days` in `settings.toml`. My start date also depends on the term.
+
 It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve captchas, or hide that it's a browser. If a site shows a bot check, or a posting asks for no AI help, that application is left to you.
 
 ## Set up

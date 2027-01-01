@@ -17,6 +17,7 @@ Fills out and submits real job applications under a real person's name. A wrong 
 ## Layout
 - `cli.py` commands, `pipeline.py` the order of steps, `store.py` SQLite and job statuses
 - `jobs.py` feed and filters, `forms.py` everything that touches a page
+- `repeats.py` what counts as the same job, and when to ask
 - `answers.py` fixed answers, `agents.py` the four AI roles, `rag.py` note search, `llm.py` API or `claude` command
 - `ops.py` run history, health check, notifications, one run at a time
 - `backup.py` checked backups and restore, `deploy/release.sh` releases, rollback and the schedule

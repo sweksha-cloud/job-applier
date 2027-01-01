@@ -19,9 +19,9 @@ def answer_field(field, job, posting, profile, store, ai, notes, send_unread=())
     if ruled is None and field.kind == "file":
         resume = pick_resume(profile, job["role"])
         ruled = answers.Answer(resume, "resume for " + job["role"]) if resume else answers.Answer(ask="no resume file is set")
-    if ruled is not None and ruled.source == "preferences.pay":
-        ruled = answers.pay_answer(field, ruled, posting)
+    term = job.get("term") or ""
     if ruled is not None:
+        ruled = answers.settle(field, ruled, profile, posting, term)
         return {"value": ruled.value, "source": ruled.source, "ask": ruled.ask, "proof": []}
 
     kind = agents.route(ai, field, posting, notes.headings())
@@ -29,8 +29,7 @@ def answer_field(field, job, posting, profile, store, ai, notes, send_unread=())
         key = kind["profile_key"]
         section = "education" if key in ("graduation", "gpa", "school", "major", "degree") else "preferences"
         given = answers.give(field, profile.get(section, {}).get(key, ""), f"{section}.{key}")
-        if key == "pay":
-            given = answers.pay_answer(field, given, posting)
+        given = answers.settle(field, given, profile, posting, term)
         return {"value": given.value, "source": given.source, "ask": given.ask, "proof": []}
     if kind["kind"] in ("experience", "motivation") and not field.options:
         draft, problems = agents.grounded_answer(ai, notes, field.label, kind["searches"], posting)
@@ -125,7 +124,7 @@ def _finish(job, page, settings, store, wrong, practice):
 
 
 def as_job(row):
-    job = {k: row[k] for k in ("key", "company", "title", "url", "role", "site")}
+    job = {k: row[k] for k in ("key", "company", "title", "url", "role", "site", "term")}
     return job
 
 
@@ -173,13 +172,16 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
     if fixed := store.remember_sent():
         say(f"{fixed} sent before the database was restored. They're under \"Check these\" and won't be sent again.")
     found, skipped = jobs.find(settings["jobs"])
-    new = sum(store.add(job) for job in found)
+    new = sum(store.add(job, settings["jobs"]["again_after_days"]) for job in found)
     say(f"{len(found)} jobs match your rules, {new} new. Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items(), key=lambda x: -x[1])))
     with forms.browser_page(show) as page:
         for row in store.all("found")[: limit or settings["run"]["max_prepared_per_run"]]:
             job = as_job(row)
 
             def work():
+                if why := store.similar(store.get(job["key"]), settings["jobs"]["again_after_days"]):
+                    store.set(job["key"], "needs_you", why)
+                    return "needs_you"
                 with store.step(job["key"], "read and answer"):
                     status, reason, packet = prepare(job, page, settings, profile, store, ai, notes)
                 store.set(job["key"], status, reason, packet)
@@ -192,6 +194,10 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
             say(f"Not sending: {held}")
         for row in [] if held else store.all("ready"):
             job = as_job(row)
+            if why := store.similar(store.get(job["key"]), settings["jobs"]["again_after_days"]):
+                store.set(job["key"], "needs_you", why)
+                tally["needs_you"] = tally.get("needs_you", 0) + 1
+                continue
             status = guarded(store, job["key"], lambda: finish(job, json.loads(row["packet"]), page, settings, store))
             tally[status] = tally.get(status, 0) + 1
             say(f"  finished {job['company']}: {job['title']} -> {status}")

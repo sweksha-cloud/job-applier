@@ -6,6 +6,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from . import repeats
+
 SITES = {
     "greenhouse": re.compile(r"https://(?:job-boards|boards)\.greenhouse\.io/([\w-]+)/jobs/(\d+)"),
     "lever": re.compile(r"https://jobs\.lever\.co/([\w.-]+)/([0-9a-f-]{36})"),
@@ -51,7 +53,8 @@ def why_not(row, rules, today=None):
         return "unsupported application site"
     if row.get("rc") not in rules["roles"]:
         return "role type not wanted"
-    if rules["seasons"] and row.get("s") and not any(s.lower() in row["s"].lower() for s in rules["seasons"]):
+    term = repeats.term_of(row["t"], row.get("s"))
+    if rules["seasons"] and term and not any(term in s.lower() for s in rules["seasons"]):
         return "different season"
     if row["c"].lower() in [c.lower() for c in rules["exclude_companies"]]:
         return "company excluded"
@@ -76,7 +79,7 @@ def find(rules, rows=None):
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
         site, board, job_id = site_of(row["u"])
-        jobs.append({"key": f"{site}:{job_id}", "company": row["c"], "title": row["t"], "role": row["rc"],
+        jobs.append({"key": f"{site}:{job_id}", "company": row["c"], "title": row["t"], "role": row["rc"], "term": repeats.term_of(row["t"], row.get("s")),
                      "site": site, "board": board, "job_id": job_id, "url": form_url(site, board, job_id)})
     return jobs, skipped
 
