@@ -3,7 +3,7 @@ import json
 import traceback
 from pathlib import Path
 
-from . import agents, answers, forms, jobs, ops
+from . import agents, answers, forms, jobs, ops, repeats
 from .llm import AIError
 
 
@@ -48,6 +48,9 @@ def prepare(job, page, settings, profile, store, ai, notes):
         return "needs_you", "the posting asks for no AI help, so this one is yours to write", {}
     if answers.citizens_only(posting, profile.get("facts", {})):
         return "needs_you", "the posting seems to take US citizens only", {}
+    limit, row = repeats.stated_limit(posting), store.get(job["key"])
+    if limit and (why := store.similar(row, settings["jobs"]["again_after_days"], settings["jobs"]["ask_after_per_company"], limit)):
+        return "needs_you", why, {}
     fit = agents.match(ai, job, posting, profile)
     if fit["asks_for_no_ai"]:
         return "needs_you", "the posting asks for no AI help, so this one is yours to write", {}
@@ -174,12 +177,13 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
     found, skipped = jobs.find(settings["jobs"])
     new = sum(store.add(job, settings["jobs"]["again_after_days"]) for job in found)
     say(f"{len(found)} jobs match your rules, {new} new. Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items(), key=lambda x: -x[1])))
+    repeat_rules = (settings["jobs"]["again_after_days"], settings["jobs"]["ask_after_per_company"])
     with forms.browser_page(show) as page:
         for row in store.all("found")[: limit or settings["run"]["max_prepared_per_run"]]:
             job = as_job(row)
 
             def work():
-                if why := store.similar(store.get(job["key"]), settings["jobs"]["again_after_days"]):
+                if why := store.similar(store.get(job["key"]), *repeat_rules):
                     store.set(job["key"], "needs_you", why)
                     return "needs_you"
                 with store.step(job["key"], "read and answer"):
@@ -192,9 +196,10 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
             breaker.saw(status)
         if held := settings["run"]["mode"] == "auto" and ops.sending_held(store):
             say(f"Not sending: {held}")
-        for row in [] if held else store.all("ready"):
+        # best matches first, in case a company fills up
+        for row in [] if held else sorted(store.all("ready"), key=lambda r: json.loads(r["packet"]).get("fit", {}).get("fit") != "good"):
             job = as_job(row)
-            if why := store.similar(store.get(job["key"]), settings["jobs"]["again_after_days"]):
+            if why := store.similar(store.get(job["key"]), *repeat_rules):
                 store.set(job["key"], "needs_you", why)
                 tally["needs_you"] = tally.get("needs_you", 0) + 1
                 continue

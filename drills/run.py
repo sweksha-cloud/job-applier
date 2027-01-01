@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+os.environ["APPLIER_QUIET"] = "1"   # the damage here is fake, so no alerts on the Mac
 ROOT = HERE.parent
 PAGE = (ROOT / "tests/forms/greenhouse.html").read_text().replace("window.sent++;", "fetch('/apply', {method: 'POST', body: 'x'});")
 assert "/apply" in PAGE

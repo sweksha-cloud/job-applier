@@ -20,6 +20,8 @@ exclude_title_words = ["phd", "master's", "senior", "unpaid"]
 max_age_days = 21
 # A role posted all year: wait this long after applying, then ask before applying again.
 again_after_days = 180
+# After this many applications to one company within that time, ask before each new one.
+ask_after_per_company = 3
 
 [ai]
 # "auto" uses the Claude API when a key or sign-in exists, otherwise the signed-in claude command.

@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from applier.answers import Answer, Field, in_range, settle, start_for
-from applier.repeats import compare, role_words, term_of
+from applier.repeats import compare, role_words, stated_limit, term_of, too_many
 from applier.store import Store
 
 TODAY = datetime(2027, 9, 1, tzinfo=timezone.utc)
@@ -118,3 +118,18 @@ def test_start_dates_follow_the_term():
     assert settle(box, given, {"preferences": wants}, "", "fall 2027").value == "August 16, 2027"
     months = Field("x", "What month(s) are you available to start?", "choices", True, ["August 2027", "September 2027"])
     assert settle(months, Answer(source="preferences.start_date", ask="?"), {"preferences": wants}, "", "fall 2027").value == ["August 2027", "September 2027"]
+
+
+@pytest.mark.parametrize("posting,limit", [
+    ("You may apply to up to 3 roles at a time.", 3), ("Candidates can apply for a maximum of two positions.", 2), ("Please limit your applications to no more than 3 jobs.", 3),
+    ("Applications are reviewed within up to 3 weeks.", None), ("Apply today! We have up to 5 interns.", None), ("We only hire great people.", None),
+])
+def test_limits_a_company_states(posting, limit):
+    assert stated_limit(posting) == limit
+
+
+def test_the_fourth_application_to_a_company_asks():
+    sent = [had(f"Role {i}", key=f"lever:{i}", days=i) for i in range(3)]
+    assert "3 jobs here" in too_many("Acme Inc", sent, 3, 180, today=TODAY) and too_many("Other", sent, 3, 180, today=TODAY) == ""
+    assert too_many("Acme", sent[:2], 3, 180, today=TODAY) == "" and "most is 2" in too_many("Acme", sent[:2], 3, 180, 2, TODAY)
+    assert too_many("Acme", [had(key=f"lever:{i}", days=200) for i in range(5)], 3, 180, today=TODAY) == ""

@@ -15,7 +15,7 @@ ENOUGH = 10              # with fewer jobs than this, one bad one would look lik
 
 def notify(text):
     """A Mac notification. The text is passed as an argument, so it can't run as a script."""
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and not os.environ.get("APPLIER_QUIET"):
         subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Job applier"', "-e", "end run", text],
                        capture_output=True, timeout=10)
 

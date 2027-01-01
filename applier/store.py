@@ -94,13 +94,13 @@ class Store:
                             (key, job["company"], job["title"], job["url"], job["role"], job["site"], "needs_you" if verdict else "found", why, job["term"], now(), now()))
         return True
 
-    def similar(self, job, again_after=180):
+    def similar(self, job, again_after=180, per_company=3, stated=None):
         """Why you should look before this one goes out, now that others may have been sent since it was found."""
         if job["approved"]:
             return ""
         mine = {**dict(job), "key": job["key"].split("@")[0]}
         rows = [r for r in self.all() if r["key"] != job["key"] and r["status"] in repeats.APPLIED]
-        return repeats.check(mine, rows, again_after)[1]
+        return repeats.check(mine, rows, again_after)[1] or repeats.too_many(job["company"], rows, per_company, again_after, stated)
 
     def approve(self, key):
         """You want this one even though it looks like a repeat."""

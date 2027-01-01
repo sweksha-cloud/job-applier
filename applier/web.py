@@ -80,7 +80,7 @@ def job_page(row, token):
     buttons = []
     if row["status"] == "needs_you" and packet.get("fields"):
         buttons.append("<button class=main name=do value=save>Save answers</button>")
-    if row["status"] == "needs_you" and not row["approved"] and re.search("you applied to", row["reason"] or ""):
+    if row["status"] == "needs_you" and not row["approved"] and re.search("you applied to|you've applied to", row["reason"] or ""):
         buttons.append("<button class=main name=do value=again>Apply anyway</button>")
     if row["status"] == "practiced":
         buttons.append("<button class=main name=do value=ready>Looks right, queue it to send</button>")

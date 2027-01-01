@@ -33,8 +33,9 @@ flowchart LR
 | The same role with no term listed, less than six months after applying | Skipped |
 | The same, after six months | Asks me, with the date I applied |
 | Close to one I applied to, like another team | Asks me |
+| The fourth at one company in six months, or over a limit the posting states | Asks me |
 
-The wait is `again_after_days` in `settings.toml`. My start date also depends on the term.
+The numbers are `again_after_days` and `ask_after_per_company` in `settings.toml`. My start date also depends on the term.
 
 It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve captchas, or hide that it's a browser. If a site shows a bot check, or a posting asks for no AI help, that application is left to you.
 

@@ -62,3 +62,21 @@ def check(job, rows, again_after, today=None):
     """The strictest result over everything you already have."""
     results = [compare(job, row, again_after, today) for row in rows]
     return next((r for r in results if r[0] == "skip"), None) or next((r for r in results if r[0] == "ask"), ("", ""))
+
+
+def stated_limit(posting):
+    """How many jobs the company says you may apply to, or None."""
+    words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+    found = re.search(r"(?:apply|applications?|applying)\b[^.]{0,40}\b(?:no more than|up to|maximum of|at most|only|limited to)\s+(one|two|three|four|five|[1-9])\b(?! (?:week|day|month|year|hour|minute))[^.]{0,30}"
+                      r"\b(?:roles?|positions?|jobs?|openings?|postings?|internships?|applications?)", posting.lower())
+    return (words.get(found[1]) or int(found[1])) if found else None
+
+
+def too_many(company, rows, limit, days, stated=None, today=None):
+    """Why another application to this company needs your okay, or an empty string."""
+    since = (today or datetime.now(timezone.utc)) - timedelta(days=days)
+    sent = [r for r in rows if r["status"] in APPLIED and company_name(r["company"]) == company_name(company)
+            and datetime.fromisoformat(r["submitted"] or r["updated"]) > since]
+    if stated and len(sent) >= stated:
+        return f"you've applied to {len(sent)} here, and the posting says the most is {stated}"
+    return f"you've applied to {len(sent)} jobs here in the last {days} days" if len(sent) >= limit else ""
