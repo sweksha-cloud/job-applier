@@ -7,7 +7,7 @@ dependencies = ["anthropic>=2.25,<3", "playwright>=1.60"]
 
 [project.optional-dependencies]
 embeddings = ["fastembed>=0.7"]
-dev = ["pytest>=8", "pytest-xdist>=3"]
+dev = ["pytest>=9.2.0", "pytest-xdist>=3"]
 
 [project.scripts]
 applier = "applier.cli:main"
