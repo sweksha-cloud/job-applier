@@ -1,0 +1,49 @@
+# Copy to private/profile.toml and fill in. Anything left blank is never guessed:
+# a job that needs it goes to the "needs you" list.
+
+[contact]
+first_name = ""
+last_name = ""
+preferred_name = ""
+email = ""
+phone = ""
+city = ""            # "San Jose, California" (spell the state out)
+country = "United States"
+linkedin = ""
+github = ""
+website = ""
+
+[education]
+school = ""
+degree = ""          # "Bachelor's"
+major = ""
+gpa = ""
+graduation = ""      # "May 2028"
+
+# These are only ever copied from here, never written or reworded by AI.
+[facts]
+authorized_us = ""       # "Yes" or "No": can you legally work in the US?
+needs_sponsorship = ""   # "Yes" or "No": now or in the future?
+over_18 = ""
+us_citizen = ""
+permanent_resident = ""  # "Yes" if you have a green card
+worked_here_before = ""  # used for "Have you worked at this company before?"
+
+[preferences]
+start_date = ""
+end_date = ""
+pay = ""                 # "Open" also works: number-only boxes then get the lowest rate in the posting
+relocate = ""            # "Yes" or "No"
+in_office = ""
+own_housing = ""
+how_heard = "Job board | Other"   # tries each in order when it's a dropdown
+
+[resumes]
+# role type = path to the PDF. "default" is used when a type has no resume.
+default = ""
+SWE = ""
+"AI/ML" = ""
+"DevOps/SRE" = ""
+FDE = ""
+PM = ""
+Data = ""

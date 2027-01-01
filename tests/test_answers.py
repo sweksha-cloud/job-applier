@@ -1,0 +1,156 @@
+import pytest
+
+from applier.answers import Field, bans_ai, citizens_only, from_rules, give, lowest_hourly, pay_answer
+from applier.store import Store
+
+PROFILE = {
+    "contact": {"first_name": "Ada", "last_name": "Park", "email": "ada@example.com", "linkedin": "https://linkedin.com/in/ada", "city": "San Jose, CA"},
+    "education": {"graduation": "May 2028", "school": "Example State"},
+    "facts": {"authorized_us": "Yes", "needs_sponsorship": "No", "over_18": "Yes", "worked_here_before": "No"},
+    "preferences": {"pay": ""},
+}
+YN = ["Yes", "No"]
+
+
+def answer(label, options=YN, required=True, kind="choice", profile=PROFILE, store=None):
+    return from_rules(Field("id:x", label, kind, required, options), profile, store or Store(":memory:"), "Acme")
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Are you authorized to work in the United States?*", "Yes"),
+    ("Are you legally authorized to work for any employer in the US?", "Yes"),
+    ("Do you now, or will you in the future, require sponsorship to work in the United States?", "No"),
+    ("Will you require Acme to sponsor you for a work permit now or in the future in the United States?", "No"),
+    ("Will you now, or in the future, require sponsorship of an employment visa (e.g. H-1B visa status)", "No"),
+    ("Can you work in the U.S. without sponsorship? Are you authorized to work?", "Yes"),
+    ("Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status) to work legally for our company in the United States?", "No"),
+    ("As of today's date, are you legally authorized to work in the country in which the position is located?", "Yes"),
+    ("Will you now or in the future require visa sponsorship? (e.g H1B visa)", "No"),
+    ("Are you at least 18 years old?", "Yes"),
+    ("Have you previously worked at Acme?", "No"),
+])
+def test_known_wording(label, expected):
+    assert answer(label).value == expected
+
+
+@pytest.mark.parametrize("label", [
+    "Are you unable to work in the United States without sponsorship?",
+    "Are you authorized to work in Canada?",
+    "Are you authorized to work in the US and will you need sponsorship?",
+    "Are you a U.S. citizen or permanent resident?",   # the made-up profile doesn't say
+    "Are you a U.S. citizen, permanent resident, refugee or asylee?",
+    "Are you a U.S. citizen or permanent resident, and can you get a clearance?",
+    "What is your work authorization visa type?",
+    "Are you authorized to work?",
+    "In compliance with Federal Law, all persons hired will be required to verify identity and eligibility to work in the United States",
+    "Are you legally authorized to work in the United States without restrictions?",
+    "If you are a foreign national, will you now or in the future require sponsorship for employment visa status?",
+    "Will you require CPT (Curricular Practical Training) work authorization under an F-1 visa to work in this role?",
+    "I certify that everything here is true",
+    "Did you use AI to complete this application?",
+    "Have you ever been convicted of a crime?",
+])
+def test_unclear_wording_goes_to_you(label):
+    result = answer(label)
+    assert result.value is None and result.ask
+
+
+@pytest.mark.parametrize("citizen,resident,expected", [("No", "Yes", "Yes"), ("Yes", "", "Yes"), ("No", "No", "No"), ("No", "", None)])
+def test_green_card_counts_when_the_question_allows_it(citizen, resident, expected):
+    profile = {**PROFILE, "facts": {"us_citizen": citizen, "permanent_resident": resident}}
+    assert answer("Are you a U.S. citizen or lawful permanent resident?", profile=profile).value == expected
+    assert answer("Are you a U.S. citizen?", profile=profile).value == citizen
+
+
+def test_sponsorship_flips_the_combined_question():
+    needs = {**PROFILE, "facts": {"authorized_us": "Yes", "needs_sponsorship": "Yes"}}
+    assert answer("Are you authorized to work in the US without sponsorship?", profile=needs).value == "No"
+
+
+def test_needing_sponsorship_later_is_not_the_same_as_now():
+    later = {**PROFILE, "facts": {"authorized_us": "Yes", "needs_sponsorship": "Yes"}}
+    assert answer("Do you currently require visa sponsorship for employment?", profile=later).ask
+    assert answer("Will you now or in the future require visa sponsorship?", profile=later).value == "Yes"
+
+
+def test_dropdown_fallbacks_are_tried_in_order():
+    heard = {**PROFILE, "preferences": {"how_heard": "Job board | Other"}}
+    assert answer("How did you hear about us?", ["LinkedIn", "Other"], profile=heard).value == "Other"
+    assert answer("How did you hear about us?", [], kind="text", profile=heard).value == "Job board"
+
+
+def test_project_question_is_not_mistaken_for_an_ai_question():
+    assert answer("Describe a project. What technologies did you use, and what did AI tools teach you?", [], kind="long_text") is None
+
+
+def test_blank_fact_is_never_guessed():
+    blank = {**PROFILE, "facts": {}}
+    assert answer("Are you authorized to work in the United States?", profile=blank).ask
+    assert answer("What is your desired hourly pay?", options=[], kind="text").ask
+
+
+def test_self_id_is_declined_or_blank():
+    assert answer("Gender", ["Female", "Male", "Decline to answer"], required=False).value == "Decline to answer"
+    assert answer("Race", ["A", "I don't wish to answer"], kind="choices").value == ["I don't wish to answer"]
+    assert answer("Veteran status", YN, required=False).value is None
+
+
+def test_option_must_match_clearly():
+    assert answer("Expected graduation date", ["Spring 2027", "Spring 2028"]).ask
+    assert answer("Expected graduation date", ["May 2027", "May 2028"]).value == "May 2028"
+
+
+def test_saved_answer_only_fits_the_same_question():
+    store = Store(":memory:")
+    store.save_answer("Are you okay with $26 per hour?", "Yes")
+    assert answer("Are you okay with $26 per hour? *", store=store).value == "Yes"
+    assert answer("Are you okay with $12 per hour?", store=store) is None
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Please complete this application without the use of AI.", True),
+    ("Do not use ChatGPT for your answers.", True),
+    ("AI tools are not permitted during the application.", True),
+    ("We support AI tools at work. However, during the application process, we ask that you complete it without AI assistance.", True),
+    ("You will build AI agents without much oversight from day one.", False),
+    ("We use AI tools every day.", False),
+])
+def test_ai_ban(text, expected):
+    assert bans_ai(text) is expected
+
+
+@pytest.mark.parametrize("posting,expected", [
+    ("Applicants must be a U.S. citizen.", True),
+    ("US citizenship is required for this role.", True),
+    ("Must hold an active clearance. U.S. Citizens only.", True),
+    ("You must be a U.S. citizen or permanent resident.", False),
+    ("Must be a US Person (U.S. citizen, green card holder or refugee).", False),
+    ("We hire regardless of citizenship.", False),
+    ("U.S. citizenship is not required.", False),
+])
+def test_citizen_only_postings_are_flagged(posting, expected):
+    assert citizens_only(posting, {"us_citizen": "No"}) is expected
+    assert not citizens_only(posting, {"us_citizen": "Yes"})
+
+
+@pytest.mark.parametrize("posting,rate", [
+    ("The hourly rate for this position is $47/hr for Undergrad, $53/hr for Graduate students", "47"),
+    ("Hourly rate range* Undergraduate: $23.15-$29.18 Graduate: $39.07 - $40.22", "23.15"),
+    ("is $40.00 to $45.00 per hour.", "40"),
+    ("paid hourly at $35-$40/hr and a $20 lunch stipend", "35"),
+    ("Compensation: $2,500 per week.", ""),
+    ("Compensation $100,000 - $140,000/year", ""),
+    ("a $42.2 billion wholesale bank with hourly staff", ""),
+    ("We grew from $0 to $60M and pay hourly", ""),
+])
+def test_lowest_hourly_rate(posting, rate):
+    assert lowest_hourly(posting) == rate
+
+
+def test_pay_is_open_in_words_and_the_minimum_in_number_boxes():
+    def pay(label, number=False, posting="$30 - $55 per hour"):
+        box = Field("x", label, "text", True, [], number)
+        return pay_answer(box, give(box, "Open", "preferences.pay"), posting)
+    assert pay("What are your salary expectations?").value == "Open"
+    assert pay("Desired hourly rate").value == pay("Desired pay", number=True).value == "30"
+    assert pay("Desired hourly rate", posting="Great pay!").ask and pay("Expected annual salary", number=True).ask

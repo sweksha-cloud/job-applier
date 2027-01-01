@@ -1,0 +1,31 @@
+# What to apply to and how. Personal answers live in private/profile.toml.
+
+[run]
+# "practice" fills forms and takes a screenshot. "auto" also presses submit.
+mode = "practice"
+daily_limit = 5
+max_prepared_per_run = 10
+# Answers written from your notes wait for you to read them. Add "experience" or
+# "motivation" here to let that kind go out unread once it passes its checks.
+send_unread = []
+
+[jobs]
+feed = "https://sweksha-cloud.github.io/internship-radar/postings.json"
+sites = ["greenhouse", "lever", "ashby"]
+roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE"]
+seasons = ["Summer 2027"]
+include_places = []
+exclude_companies = []
+exclude_title_words = ["phd", "master's", "senior", "unpaid"]
+max_age_days = 21
+
+[ai]
+# "auto" uses the Claude API when a key or sign-in exists, otherwise the signed-in claude command.
+backend = "auto"
+model = "claude-opus-5-6"
+effort = "medium"
+
+[notes]
+# Markdown or text files the answers may draw on. Set the real list in private/notes.txt, one path per line.
+list = "private/notes.txt"
+embeddings = false

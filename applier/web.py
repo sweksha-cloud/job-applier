@@ -1,0 +1,169 @@
+"""A small page for reviewing applications. Only reachable from this computer."""
+import html
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlparse
+
+from .answers import pick
+from .ops import problems, promises
+from .store import Store
+
+NAMES = {"needs_you": "Needs you", "ready": "Ready", "practiced": "Practiced", "submitted": "Sent", "unsure": "Check these",
+         "submitting": "Stopped mid-send", "error": "Errors", "found": "Waiting", "applied_by_you": "You applied", "skipped": "Skipped", "dismissed": "Dismissed"}
+STYLE = """:root{color-scheme:light dark;--line:color-mix(in srgb,CanvasText 16%,Canvas);--dim:color-mix(in srgb,CanvasText 62%,Canvas);--go:#2c6e63}
+@media(prefers-color-scheme:dark){:root{--go:#7cc4b6}}
+body{font:16px/1.5 system-ui;max-width:860px;margin:0 auto;padding:24px 18px 80px}h1{font-size:24px;margin:0}h2{font-size:17px;margin:30px 0 6px}
+a{color:var(--go)}.dim{color:var(--dim);font-size:14px}.job,.q{border-top:1px solid var(--line);padding:12px 0}.top{display:flex;gap:16px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+button{font:inherit;padding:7px 14px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;cursor:pointer}button.main{background:var(--go);color:Canvas;border-color:var(--go)}
+textarea,select,input[type=text]{font:inherit;width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:7px;background:Canvas;color:inherit}textarea{min-height:130px}
+.ask{font-weight:600}.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}blockquote{margin:6px 0;padding-left:12px;border-left:2px solid var(--line)}img{max-width:100%;border:1px solid var(--line)}"""
+e = html.escape
+
+
+def list_page(store, token):
+    parts = [f"<div class=top><h1>Applications</h1><form method=post action=/pause><input type=hidden name=token value={token}>"
+             f"<button>{'Resume' if store.flag('paused') == 'yes' else 'Pause everything'}</button></form></div>"]
+    parts.append("<p><a href='/reliability'>Reliability</a></p>")
+    rows = store.all()
+    if not rows:
+        parts.append("<p>Nothing yet. Run <code>applier run</code> to look for jobs.</p>")
+    for status, name in NAMES.items():
+        group = [r for r in rows if r["status"] == status]
+        if group:
+            parts.append(f"<h2>{name} ({len(group)})</h2>")
+            parts += [f"<div class=job><a href='/job?key={quote(r['key'])}'>{e(r['company'])}: {e(r['title'])}</a><div class=dim>{e(r['reason'] or '')}</div></div>" for r in group]
+    return "".join(parts)
+
+
+def reliability_page(store):
+    parts = ["<p><a href='/'>All applications</a></p><h1>Reliability</h1>"]
+    wrong = problems(store)
+    parts.append("<h2>Right now</h2>" + ("".join(f"<div class=job>{e(w)}</div>" for w in wrong) or "<p>Healthy.</p>"))
+    parts.append("<h2>Last four weeks</h2>")
+    for name, p in promises(store).items():
+        left = max(p["left"], 0)
+        parts.append(f"<div class=job>{p['good']} of {p['of']} {name}<div class=dim>The promise is {p['promise']:.0%}. Room left for mistakes: {left:.0%}.</div>"
+                     f"<meter min=0 max=1 low=.25 optimum=1 value={left:.2f} style='width:100%' aria-label='Error budget left'></meter></div>")
+    parts.append("<h2>Runs</h2>" + "".join(f"<div class=job>{e(r['started'][:16].replace('T', ' '))} UTC, {e(r['outcome'] or 'unfinished')}"
+                                          f"<div class=dim>{e(r['detail'] or '')} {e(r['version'] or '')}</div></div>" for r in store.runs(14)))
+    rows = store.db.execute("select step, count(*) n, avg(seconds) s, max(seconds) m, sum(1-ok) bad from steps group by step").fetchall()
+    if rows:
+        parts.append("<h2>Where the time goes</h2>" + "".join(f"<div class=job>{e(r['step'])}<div class=dim>{r['s']:.0f}s on average, {r['m']:.0f}s at most, {r['bad']} of {r['n']} failed</div></div>" for r in rows))
+    return "".join(parts)
+
+
+def job_page(row, token):
+    packet = json.loads(row["packet"] or "{}")
+    parts = [f"<p><a href='/'>All applications</a></p><h1>{e(row['company'])}</h1><p>{e(row['title'])} · <b>{NAMES.get(row['status'], row['status'])}</b><br>"
+             f"<span class=dim>{e(row['reason'] or '')}</span></p><p><a href='{e(row['url'])}' target=_blank rel=noreferrer>Open the application</a></p>"
+             f"<form method=post action=/save><input type=hidden name=token value={token}><input type=hidden name=key value='{e(row['key'])}'>"]
+    for i, f in enumerate(packet.get("fields", [])):
+        value = f["value"] if not isinstance(f["value"], list) else ", ".join(f["value"])
+        parts.append(f"<div class=q><div>{e(f['label'])}{' *' if f['required'] else ''}</div>")
+        if f["ask"] and row["status"] == "needs_you":
+            parts.append(f"<div class=ask>{e(f['ask'])}</div>")
+            if f["options"]:
+                parts.append(f"<select name=f{i}><option value=''>Choose</option>" + "".join(f"<option>{e(o)}</option>" for o in f["options"]) + "</select>")
+            elif f["kind"] == "long_text" or value:
+                parts.append(f"<textarea name=f{i}>{e(value or '')}</textarea>")
+            else:
+                parts.append(f"<input type=text name=f{i}>")
+            if not f["proof"]:
+                parts.append(f"<label class=dim><input type=checkbox name=keep{i} value=1> Use this answer whenever this exact question comes up</label>")
+        else:
+            parts.append(f"<div class=dim>{e(str(value)) if value else 'Blank'} ({e(f['source'])})</div>")
+        parts += [f"<blockquote class=dim>{e(p['quote'])}<br>{e(p['source'])}</blockquote>" for p in f["proof"]]
+        parts.append("</div>")
+    buttons = []
+    if row["status"] == "needs_you" and packet.get("fields"):
+        buttons.append("<button class=main name=do value=save>Save answers</button>")
+    if row["status"] == "practiced":
+        buttons.append("<button class=main name=do value=ready>Looks right, queue it to send</button>")
+    if row["status"] not in ("submitted", "applied_by_you"):
+        buttons.append("<button name=do value=applied_by_you>I applied myself</button><button name=do value=dismissed>Dismiss</button>")
+    parts.append(f"<div class=row>{''.join(buttons)}</div></form>")
+    if row["screenshot"]:
+        parts.append(f"<h2>Filled form</h2><img alt='Screenshot of the filled form' src='/shot?key={quote(row['key'])}'>")
+    return "".join(parts)
+
+
+def save(store, row, form):
+    """Apply your answers. The job becomes ready once nothing is left to ask."""
+    packet = json.loads(row["packet"])
+    for i, f in enumerate(packet["fields"]):
+        text = form.get(f"f{i}", [""])[0].strip()
+        if not f["ask"] or not text:
+            continue
+        if f["options"]:
+            text = pick(f["options"], text)
+            if text is None:
+                continue
+        f.update(value=[text] if f["kind"] == "choices" else text, source="you", ask="")
+        if form.get(f"keep{i}"):
+            store.save_answer(f["label"], text)
+    left = sum(1 for f in packet["fields"] if f["ask"])
+    store.set(row["key"], "needs_you" if left else "ready", f"{left} left for you" if left else "", packet)
+
+
+def serve(settings, port=8787):
+    token, path = secrets.token_urlsafe(24), settings.data / "applier.db"
+    hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    class Page(BaseHTTPRequestHandler):
+        def reply(self, body, kind="text/html; charset=utf-8", code=200):
+            data = body if isinstance(body, bytes) else (
+                f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Applications</title><style>{STYLE}</style>{body}").encode()
+            self.send_response(code)
+            for name, value in (("Content-Type", kind), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
+                                ("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def go(self, where):
+            self.send_response(303)
+            self.send_header("Location", where)
+            self.end_headers()
+
+        def do_GET(self):
+            # the Host check stops other websites from reading this page through DNS tricks
+            if self.headers.get("Host") not in hosts:
+                return self.reply("Not allowed", code=403)
+            store, url = Store(path), urlparse(self.path)
+            if url.path == "/":
+                return self.reply(list_page(store, token))
+            if url.path == "/reliability":
+                return self.reply(reliability_page(store))
+            row = store.get(parse_qs(url.query).get("key", [""])[0])
+            if row and url.path == "/job":
+                return self.reply(job_page(row, token))
+            if row and url.path == "/shot" and row["screenshot"] and Path(row["screenshot"]).exists():
+                return self.reply(Path(row["screenshot"]).read_bytes(), "image/png")
+            self.reply("Not found", code=404)
+
+        def do_POST(self):
+            form = parse_qs(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200_000)).decode())
+            if self.headers.get("Host") not in hosts or not secrets.compare_digest(form.get("token", [""])[0], token):
+                return self.reply("Not allowed", code=403)
+            store = Store(path)
+            if self.path == "/pause":
+                store.flag("paused", "no" if store.flag("paused") == "yes" else "yes")
+                return self.go("/")
+            row, do = store.get(form.get("key", [""])[0]), form.get("do", ["save"])[0]
+            if not row:
+                return self.reply("Not found", code=404)
+            if do == "save" and row["status"] == "needs_you":
+                save(store, row, form)
+            elif do == "ready" and row["status"] == "practiced":
+                store.set(row["key"], "ready", "you approved it")
+            elif do in ("applied_by_you", "dismissed") and row["status"] != "submitted":
+                store.set(row["key"], do)
+            self.go("/job?key=" + quote(row["key"]))
+
+        def log_message(self, *args):
+            pass
+
+    print(f"Open http://127.0.0.1:{port} (Ctrl+C to stop)")
+    ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()

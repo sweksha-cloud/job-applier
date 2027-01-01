@@ -1,0 +1,16 @@
+<!doctype html><form onsubmit="return false"><ul>
+<li class="application-question"><label><div class="application-label">Resume/CV ✱</div><input type="file" id="resume-upload-input" name="resume"></label></li>
+<li class="application-question"><label><div class="application-label">Full name ✱</div><input type="text" name="name" required></label></li>
+<li class="application-question"><label><div class="application-label">Current location </div><div class="application-field"><input id="location-input" type="text" name="location"><div class="dropdown-results"></div></div></label></li>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">What University are you attending?<span class="required">✱</span></div></div><div class="application-field"><select name="cards[a][field5]" required><option value="">Select a university or college</option><option>Example State</option><option>Other</option></select></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">When are you graduating?<span class="required">✱</span></div></div><div class="application-field"><textarea name="cards[a][field6]" required></textarea></div></div></li>
+<li class="application-question"><label><div class="application-label">Email ✱</div><input type="email" name="email" required></label></li>
+<li class="application-question"><div class="application-label">Are you legally authorized to work for any employer in the United States? ✱</div>
+<label><input type="radio" name="cards[a][field0]" value="Yes" required><span>Yes</span></label><label><input type="radio" name="cards[a][field0]" value="No" required><span>No</span></label></li>
+<li class="application-question"><div class="application-label">Race</div>
+<ul><li><label><input type="checkbox" name="s[field1]" value="A"><span>Asian</span></label></li><li><label><input type="checkbox" name="s[field1]" value="D"><span>Declining to Self-Identify</span></label></li></ul></li>
+</ul><button type="button" id="btn-submit">SUBMIT APPLICATION</button></form><script>
+const place = document.getElementById('location-input'), list = document.querySelector('.dropdown-results');
+place.oninput = () => { list.innerHTML = ''; for (const t of ['San Jose, San José, CRI', 'San Jose, CA, USA']) { const d = document.createElement('div'); d.className = 'dropdown-location'; d.textContent = t;
+  d.onclick = e => { e.preventDefault(); place.value = t; list.innerHTML = ''; }; list.append(d); } };
+</script>

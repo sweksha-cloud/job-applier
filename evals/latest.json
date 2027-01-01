@@ -1,0 +1,36 @@
+{
+ "date": "2026-12-31",
+ "model": "claude-opus-5-6",
+ "effort": "medium",
+ "results": {
+  "retrieval": {
+   "keywords, right note in top 1": "4/12",
+   "keywords, right note in top 3": "5/12",
+   "keywords + embeddings, right note in top 1": "4/12",
+   "keywords + embeddings, right note in top 3": "8/12",
+   "router's searches, right note in top 3": "10/12",
+   "router's searches, shown the headings, right note in top 3": "11/12",
+   "misses": [
+    "Tell us about a time you were honest about bad news. -> ['Food Pantry Inventory hard moment', 'Leaf Disease Classifier results accuracy lower than expected', 'Shuttle Tracker late arrivals bug', 'Food Pantry rollout problem told them']"
+   ]
+  },
+  "router": {
+   "sorted correctly": "12/12",
+   "wrongly treated as a known fact": 0,
+   "misses": []
+  },
+  "matcher": {
+   "judged correctly": "7/7",
+   "misses": []
+  },
+  "checker": {
+   "false claims caught": "5/5",
+   "true answers allowed": "5/5",
+   "misses": []
+  },
+  "writer": {
+   "answered or declined correctly": "6/6",
+   "misses": []
+  }
+ }
+}
