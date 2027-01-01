@@ -1,0 +1,37 @@
+{
+ "date": "2026-12-31",
+ "drills": {
+  "crash before the claim": {
+   "passed": true,
+   "result": "sent 1 times, then marked submitted"
+  },
+  "crash after the claim": {
+   "passed": true,
+   "result": "sent 0 times, then marked submitting"
+  },
+  "crash when the site gets it": {
+   "passed": true,
+   "result": "sent 1 times, then marked submitting"
+  },
+  "crash after the reply": {
+   "passed": true,
+   "result": "sent 1 times, then marked submitting"
+  },
+  "twins": {
+   "passed": true,
+   "result": "one was refused, sent once"
+  },
+  "restore": {
+   "passed": true,
+   "result": "damage noticed, backup restored, the job it had forgotten wasn't sent again"
+  },
+  "ai": {
+   "passed": true,
+   "result": "stopped after 3 of 5 jobs and kept them for the next run"
+  },
+  "release": {
+   "passed": true,
+   "result": "two bad versions refused, rollback worked"
+  }
+ }
+}
