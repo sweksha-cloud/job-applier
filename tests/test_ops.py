@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime
 
 import pytest
 
@@ -143,3 +144,16 @@ def test_steps_are_timed_even_when_they_fail():
     with pytest.raises(ValueError), store.step("lever:1", "send"):
         raise ValueError
     assert store.steps("lever:1")[0]["ok"] == 0 and "send" in web.reliability_page(store)
+
+
+def test_the_daily_run_catches_up_once(tmp_path):
+    store = Store(tmp_path / "a.db")
+    day = datetime(2027, 1, 4)
+    assert not ops.due(store, 10, day.replace(hour=8))
+    assert ops.due(store, 10, day.replace(hour=15)) and not ops.due(store, 10, day.replace(hour=16))
+    assert ops.due(store, 10, day.replace(day=5, hour=10))
+
+
+def test_no_internet_ends_the_run_with_a_reason():
+    with pytest.raises(RuntimeError, match="no internet"):
+        ops.wait_for_internet("https://nothing.invalid/feed", tries=2, pause=0)

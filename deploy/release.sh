@@ -81,7 +81,7 @@ schedule)
   [ -e "$base/current/start" ] || { echo "release a version first"; exit 1; }
   mkdir -p "$agents" "$home/data"
   python=$(sed -n 's/^exec "\(.*\)" -P .*/\1/p' "$base/current/start")
-  for job in run:10:run health:18:"health --notify"; do
+  for job in run:10:"run --daily-after 10" health:18:"health --notify --wait"; do
     IFS=: read -r name hour words <<< "$job"
     file="$agents/local.job-applier.$name.plist"
     "$python" - "$file" "$name" "$hour" "$base/current/start" "$home" "$words" <<'PY'
@@ -90,12 +90,12 @@ file, name, hour, start, home, words = sys.argv[1:]
 log = f"{home}/data/{name}.log"
 plistlib.dump({"Label": f"local.job-applier.{name}", "ProgramArguments": [start, *words.split()], "WorkingDirectory": home,
                "EnvironmentVariables": {"PATH": f"{os.environ['HOME']}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "USER": os.environ["USER"]},
-               "StartCalendarInterval": {"Hour": int(hour), "Minute": 0}, "StandardOutPath": log, "StandardErrorPath": log}, open(file, "wb"))
+               "StartCalendarInterval": {"Hour": int(hour), "Minute": 0}, "RunAtLoad": name == "run", "StandardOutPath": log, "StandardErrorPath": log}, open(file, "wb"))
 PY
     launchctl bootout "gui/$(id -u)/local.job-applier.$name" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$file"
   done
-  echo "runs every day at 10:00, checked at 18:00"
+  echo "runs every day at 10:00, or when the Mac is next on. Checked at 18:00"
   ;;
 unschedule)
   for name in run health; do launchctl bootout "gui/$(id -u)/local.job-applier.$name" 2>/dev/null || true; rm -f "$agents/local.job-applier.$name.plist"; done

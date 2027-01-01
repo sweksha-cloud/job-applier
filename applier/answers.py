@@ -34,6 +34,7 @@ CONTACT = [
     (r"^(mobile |cell )?phone( number)?$", "phone"),
     (r"^country$", "country"),
     (r"^(current )?location( \(city\))?$|^city$|^(current )?city,? (and )?state", "city"),
+    (r"github.*\b(built|projects?|work)\b", "github"),
     (r"linkedin", "linkedin"),
     (r"^github|github (url|profile|link)", "github"),
     (r"^(what is your )?preferred (first )?name", "preferred_name"),
@@ -48,6 +49,7 @@ EDUCATION = [
     (r"(expected |anticipated )?graduation (date|month|year)|when (do|will) you graduate", "graduation"),
 ]
 PREFERENCES = [
+    (r"^(?!.*\b(outside|abroad|international|countr)).*\b(open|willing|able) to relocat", "relocate"),
     (r"^what (months?|month\(s\)) (are|can|could) you (available )?(to )?start", "start_date"),
     (r"(earliest|available|desired|preferred).*start date|when (can|could) you start", "start_date"),
     (r"(desired|expected).*(pay|rate|salary|compensation)|(pay|salary|compensation) expectation", "pay"),

@@ -41,48 +41,73 @@ It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve cap
 
 ## Set up
 
+You need Python 3.12 and either a Claude API key or the `claude` command, signed in.
+
 ```sh
+git clone https://github.com/sweksha-cloud/job-applier && cd job-applier
 python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/playwright install chromium
-mkdir -p private && cp profile.example.toml private/profile.toml   # fill this in
-echo "~/path/to/project-notes.md" > private/notes.txt              # one file per line
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-.venv/bin/applier check                                            # shows what's still blank
+mkdir -p private && cp profile.example.toml private/profile.toml
+echo "~/path/to/project-notes.md" > private/notes.txt
+```
+
+1. Fill in `private/profile.toml`: your contact details, work authorization, start dates, and the path to each resume. Git ignores this folder.
+2. List your project notes in `private/notes.txt`, one file per line. Written answers only use these.
+3. Choose roles and limits in `settings.toml`.
+4. For the API, run `ant auth login` or set `ANTHROPIC_API_KEY` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)). Skip this if you use the `claude` command.
+5. Check it. The first command lists anything still blank:
+
+```sh
+.venv/bin/applier check
 .venv/bin/applier index
 ```
 
-Without an API sign-in it uses the `claude` command if that's installed and signed in.
+## Run it
 
-## Use
+Run these from the project folder, whenever you like.
+
+**1. Start a run.** It finds jobs, fills out the forms and stops at the daily limit.
 
 ```sh
-applier find      # matching jobs, nothing else
-applier run       # prepare and finish applications (add --show to watch)
-applier web       # review page at http://127.0.0.1:8787
-applier ask "Tell us about a hard bug"   # try one question against your notes
-applier status    # counts and AI usage
-applier pause
+.venv/bin/applier run               # add --limit 3 for only three jobs, --show to watch the browser
 ```
 
-It starts in practice mode, which fills the form and takes a screenshot with all sending blocked. Set `mode = "auto"` in `settings.toml` when you trust it. The daily limit is in the same file.
+**2. Answer what it couldn't.** Leave this running and open http://127.0.0.1:8787. Press Ctrl+C to close it.
+
+```sh
+.venv/bin/applier web
+```
+
+**3. Run it again** to finish the ones you just answered.
+
+It starts in **practice mode**: forms get filled in and a screenshot is saved, but nothing can be sent. When you trust it, set `mode = "auto"` in `settings.toml`, and runs will submit for real.
+
+| Other commands | |
+|---|---|
+| `.venv/bin/applier find` | Lists matching jobs and does nothing else |
+| `.venv/bin/applier status` | Counts, recent runs and AI usage |
+| `.venv/bin/applier ask "Tell us about a hard bug"` | Tries one question against your notes |
+| `.venv/bin/applier pause` | Stops all runs until `.venv/bin/applier resume` |
 
 ### Run it every day
 
+Nothing runs by itself until you turn this on. If the Mac is asleep or off at 10:00, it runs when you next open it or log in, once a day at most.
+
 ```sh
 deploy/release.sh             # tests this code, tries it on a copy of your history, then switches to it
-deploy/release.sh schedule    # runs at 10:00, and checks at 18:00 that it worked
+deploy/release.sh schedule    # runs at 10:00 or later that day, and checks at 18:00
 deploy/release.sh rollback    # back to the version before
 ```
 
 The daily run uses a released copy, so half-finished edits in this folder can't touch it.
 
-A run can't overlap with another one, stops after three failures in a row, and shows a Mac notification if it fails or needs answers. `applier health` says what's wrong and exits with 1, so other tools can watch it. `applier status` lists recent runs.
+A run can't overlap with another one, stops after three failures in a row, and shows a Mac notification if it fails or needs answers. `.venv/bin/applier health` says what's wrong and exits with 1, so other tools can watch it. `.venv/bin/applier status` lists recent runs.
 
 To stop: `deploy/release.sh unschedule`.
 
-Your history is backed up before every run, and each copy is opened and checked. `applier restore` goes back to the newest good one. Every send is also written to `data/sent.log` first, so a restored backup can't cause a second application.
+Your history is backed up before every run, and each copy is opened and checked. `.venv/bin/applier restore` goes back to the newest good one. Every send is also written to `data/sent.log` first, so a restored backup can't cause a second application.
 
-If more than 5% of recent jobs go wrong (counted from ten jobs up), it keeps preparing applications but stops sending until you run `applier resume`. The review page has a Reliability view with the numbers.
+If more than 5% of recent jobs go wrong (counted from ten jobs up), it keeps preparing applications but stops sending until you run `.venv/bin/applier resume`. The review page has a Reliability view with the numbers.
 
 ## How well it does
 
@@ -117,7 +142,7 @@ Every push also runs the tests, a secret scan, a check for packages with known v
 | Dies the moment the site gets it | Sent once, never retried, listed for me to check |
 | Dies before saving the confirmation | Sent once, never retried, listed for me to check |
 | Two runs start together | One is refused, sent once |
-| The history file is damaged after sending | `applier restore` brings back a backup, and the job it had forgotten isn't sent again |
+| The history file is damaged after sending | `.venv/bin/applier restore` brings back a backup, and the job it had forgotten isn't sent again |
 | The AI is down | Stops after three jobs and keeps them for the next run |
 | A release has a bug the tests catch, or can't start with my files | Refused, the old version stays |
 

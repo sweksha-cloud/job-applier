@@ -1,10 +1,13 @@
 """Keeps an unattended run honest: one at a time, every run recorded, and a warning when something is wrong."""
 import fcntl
 import os
+import socket
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 # What I expect of it over four weeks. The part that may go wrong is the error budget.
 DAYS = 28
@@ -18,6 +21,40 @@ def notify(text):
     if sys.platform == "darwin" and not os.environ.get("APPLIER_QUIET"):
         subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Job applier"', "-e", "end run", text],
                        capture_output=True, timeout=10)
+
+
+def due(store, hour, now=None):
+    """Whether today's scheduled run should start. Says yes once a day, so a failed run isn't repeated."""
+    now = now or datetime.now()
+    today = now.date().isoformat()
+    if now.hour < hour or store.flag("daily_run") == today:
+        return False
+    store.flag("daily_run", today)
+    return True
+
+
+def wait_for_internet(url, tries=24, pause=5):
+    """A laptop that was just opened needs a moment to get online."""
+    for _ in range(tries):
+        try:
+            socket.create_connection((urlsplit(url).hostname, 443), timeout=5).close()
+            return
+        except OSError:
+            time.sleep(pause)
+    raise RuntimeError("there was no internet")
+
+
+def wait_for_run(folder, settle=30, tries=120, pause=30):
+    """After a late start, the run and the check begin together. Lets the run finish, for up to an hour."""
+    time.sleep(settle)
+    for _ in range(tries):
+        with open(folder / "run.lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                pass
+        time.sleep(pause)
 
 
 @contextmanager

@@ -27,9 +27,11 @@ def command():
     run = sub.add_parser("run", help="find, prepare and finish applications")
     run.add_argument("--limit", type=int)
     run.add_argument("--show", action="store_true", help="watch the browser")
+    run.add_argument("--daily-after", type=int, metavar="HOUR", help="for the schedule: run once a day, and not before this hour")
     sub.add_parser("status", help="counts, and what the AI has used")
     health = sub.add_parser("health", help="exit with 1 if the daily run needs attention")
     health.add_argument("--notify", action="store_true", help="also show a notification")
+    health.add_argument("--wait", action="store_true", help="let a run that just started finish first")
     sub.add_parser("backup", help="copy the application history and check the copy")
     restore = sub.add_parser("restore", help="go back to a backup without forgetting what was sent")
     restore.add_argument("file", nargs="?", help="newest good one if left out")
@@ -72,6 +74,8 @@ def command():
     except sqlite3.DatabaseError as error:
         ops.notify("The application history is damaged. Run: applier restore")
         sys.exit(f"The application history can't be read ({error}). Run `applier restore`.")
+    if args.command == "run" and args.daily_after is not None and not ops.due(store, args.daily_after):
+        return print("Not due: it already ran today, or it's too early.")
     index = settings.data / "notes.json"
     if args.command == "check":
         return check(settings, index)
@@ -86,6 +90,8 @@ def command():
         for r in store.runs():
             print(f"run {r['started'][:16]} {r['outcome'] or 'unfinished'}: {r['detail'] or ''}")
     elif args.command == "health":
+        if args.wait:
+            ops.wait_for_run(settings.data)
         wrong = ops.problems(store)
         for name, p in ops.promises(store).items():
             print(f"{name}: {p['good']} of {p['of']} (promise {p['promise']:.0%}, {max(p['left'], 0):.0%} of the error budget left)")
@@ -115,6 +121,8 @@ def command():
         if args.command == "run":
             try:
                 with ops.recorded(store, settings.data) as result:
+                    if args.daily_after is not None:
+                        ops.wait_for_internet(settings["jobs"]["feed"])
                     result.update(pipeline.run(settings, store, ai, notes, args.limit, args.show))
             except pipeline.Stopped as stop:
                 sys.exit(f"Stopped early: {stop}")

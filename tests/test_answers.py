@@ -163,3 +163,15 @@ def test_studying_and_resident_lists():
     assert answer("Are you pursuing a degree in Biology?", profile=profile).ask
     assert answer("Are you one of the following: U.S. Citizen or National. U.S. Lawful Permanent Resident. Refugee.", profile=profile).value == "Yes"
     assert answer("Are you a national, citizen, or permanent resident of Cuba, Iran or Syria?", profile=profile).ask
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("If you don't live in the San Francisco area, are you open to relocating for this role?", "Yes"),
+    ("Are you willing to relocate to another country?", None),
+    ("Website URL / LinkedIn / Github (Show us what you have built):", "https://github.com/ada"),
+])
+def test_relocating_and_showing_work(question, expected):
+    profile = {**PROFILE, "contact": {**PROFILE["contact"], "github": "https://github.com/ada"}, "preferences": {**PROFILE.get("preferences", {}), "relocate": "Yes"}}
+    shape = {"options": [], "kind": "text"} if "Github" in question else {}
+    got = answer(question, profile=profile, **shape)
+    assert (got.value if got else None) == expected
