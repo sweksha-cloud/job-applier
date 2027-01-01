@@ -1,0 +1,30 @@
+# Job sites change their pages without warning. This opens a few real forms each morning
+# (without typing anything) and opens an issue if the code can no longer read them.
+name: form check
+on:
+  schedule: [{cron: "0 14 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.12"}
+      - run: pip install --require-hashes -r requirements.txt
+      - run: pip install -e .
+      - run: playwright install --with-deps chromium
+      - run: applier canary | tee result.txt
+        shell: bash   # keeps pipefail on, so a failed check fails the step
+      - if: failure()
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --search "in:title Form check failed" --state open --json number -q '.[0].number')
+          touch result.txt
+          if [ -n "$open" ]; then gh issue comment "$open" -R "$GITHUB_REPOSITORY" -F result.txt
+          else gh issue create -R "$GITHUB_REPOSITORY" -t "Form check failed" -F result.txt; fi
