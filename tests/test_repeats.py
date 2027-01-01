@@ -1,9 +1,11 @@
 import json
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
 from applier.answers import Answer, Field, in_range, settle, start_for
+from applier.pipeline import pick_resume
 from applier.repeats import compare, role_words, stated_limit, term_of, too_many
 from applier.store import Store
 
@@ -133,3 +135,12 @@ def test_the_fourth_application_to_a_company_asks():
     assert "3 jobs here" in too_many("Acme Inc", sent, 3, 180, today=TODAY) and too_many("Other", sent, 3, 180, today=TODAY) == ""
     assert too_many("Acme", sent[:2], 3, 180, today=TODAY) == "" and "most is 2" in too_many("Acme", sent[:2], 3, 180, 2, TODAY)
     assert too_many("Acme", [had(key=f"lever:{i}", days=200) for i in range(5)], 3, 180, today=TODAY) == ""
+
+
+def test_the_title_can_pick_a_different_resume(tmp_path):
+    for name in ("swe", "ai", "ml"):
+        (tmp_path / f"{name}.pdf").write_bytes(b"%PDF")
+    profile = {"resumes": {"default": f"{tmp_path}/swe.pdf", "AI/ML": f"{tmp_path}/ai.pdf"}, "resumes_by_title": {"machine learning|data scien": f"{tmp_path}/ml.pdf"}}
+    picked = [Path(pick_resume(profile, role, title)).stem for role, title in
+              (("AI/ML", "AI Engineer Intern"), ("AI/ML", "Machine Learning Intern"), ("SWE", "Software Intern"))]
+    assert picked == ["ai", "ml", "swe"]

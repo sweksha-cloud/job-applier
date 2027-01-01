@@ -7,8 +7,10 @@ from . import agents, answers, forms, jobs, ops, repeats
 from .llm import AIError
 
 
-def pick_resume(profile, role):
-    path = profile.get("resumes", {}).get(role) or profile.get("resumes", {}).get("default", "")
+def pick_resume(profile, role, title=""):
+    """A word in the job title wins, then the role type, then the default."""
+    by_title = (p for words, p in profile.get("resumes_by_title", {}).items() if any(w.strip() in title.lower() for w in words.split("|")))
+    path = next(by_title, "") or profile.get("resumes", {}).get(role) or profile.get("resumes", {}).get("default", "")
     path = Path(path).expanduser() if path else None
     return str(path) if path and path.is_file() else ""
 
@@ -17,8 +19,8 @@ def answer_field(field, job, posting, profile, store, ai, notes, send_unread=())
     """Returns a dict for the packet: value, source, ask (why you're needed), and proof for written answers."""
     ruled = answers.from_rules(field, profile, store, job["company"])
     if ruled is None and field.kind == "file":
-        resume = pick_resume(profile, job["role"])
-        ruled = answers.Answer(resume, "resume for " + job["role"]) if resume else answers.Answer(ask="no resume file is set")
+        resume = pick_resume(profile, job["role"], job.get("title", ""))
+        ruled = answers.Answer(resume, Path(resume).name) if resume else answers.Answer(ask="no resume file is set")
     term = job.get("term") or ""
     if ruled is not None:
         ruled = answers.settle(field, ruled, profile, posting, term)

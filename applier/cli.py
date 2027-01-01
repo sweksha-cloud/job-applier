@@ -3,6 +3,7 @@ import sqlite3
 import sys
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import backup, canary, forms, llm, ops, pipeline, rag, web
 from .settings import Settings
@@ -137,6 +138,7 @@ def check(settings, index):
         path = profile.get("resumes", {}).get(role, "")
         if path and not pipeline.pick_resume({"resumes": {role: path}}, role):
             missing.append(f"resumes.{role} (file not found)")
+    missing += [f"resumes_by_title.{words} (file not found)" for words, path in profile.get("resumes_by_title", {}).items() if not Path(path).expanduser().is_file()]
     if not pipeline.pick_resume(profile, "default"):
         missing.append("resumes.default")
     print("Still blank: " + (", ".join(missing) or "nothing"))

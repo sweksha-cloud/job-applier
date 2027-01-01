@@ -54,3 +54,7 @@ SWE = ""
 FDE = ""
 PM = ""
 Data = ""
+
+# Words in the job title that pick a different resume. The first match wins.
+[resumes_by_title]
+# "machine learning|data scien" = "~/resumes/ml.pdf"
