@@ -3,7 +3,7 @@ import json
 import traceback
 from pathlib import Path
 
-from . import agents, answers, forms, jobs, ops, repeats
+from . import agents, answers, claims, forms, jobs, ops, repeats
 from .llm import AIError
 
 
@@ -68,6 +68,7 @@ def prepare(job, page, settings, profile, store, ai, notes):
         result = answer_field(field, job, posting, profile, store, ai, notes, settings["run"]["send_unread"])
         packet["fields"].append({"id": field.id, "label": field.label, "kind": field.kind, "required": field.required,
                                  "options": field.options, **result})
+    claims.check(ai, store, job["key"], packet)
     waiting = sum(1 for f in packet["fields"] if f["ask"])
     if waiting:
         return "needs_you", f"{waiting} question{'s' if waiting > 1 else ''} for you", packet
@@ -111,7 +112,10 @@ def _finish(job, page, settings, store, wrong, practice):
     if practice:
         store.set(job["key"], "practiced", "filled in but not sent", screenshot=shot)
         return "practiced"
-    if store.flag("paused") == "yes" or not store.claim(job["key"], settings["run"]["daily_limit"]):
+    if store.flag("paused") == "yes":
+        return "ready"
+    claims.keep_resume(settings.data, job["key"], claims.fields_of(store.get(job["key"])))
+    if not store.claim(job["key"], settings["run"]["daily_limit"]):
         return "ready"
     try:
         with store.step(job["key"], "send"):

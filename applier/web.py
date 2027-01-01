@@ -55,11 +55,13 @@ def reliability_page(store):
     return "".join(parts)
 
 
-def job_page(row, token):
+def job_page(row, token, cards=()):
     packet = json.loads(row["packet"] or "{}")
     parts = [f"<p><a href='/'>All applications</a></p><h1>{e(row['company'])}</h1><p>{e(row['title'])} · <b>{NAMES.get(row['status'], row['status'])}</b><br>"
              f"<span class=dim>{e(row['reason'] or '')}</span></p><p><a href='{e(row['url'])}' target=_blank rel=noreferrer>Open the application</a></p>"
              f"<form method=post action=/save><input type=hidden name=token value={token}><input type=hidden name=key value='{e(row['key'])}'>"]
+    for c in packet.get("conflicts", []):
+        parts.append(f"<div class=q><div class=ask>Doesn't match {e(c['where'])}</div><div>Here: {e(c['mine'])}<br>There: {e(c['theirs'])}</div><div class=dim>{e(c['why'])}</div></div>")
     for i, f in enumerate(packet.get("fields", [])):
         value = f["value"] if not isinstance(f["value"], list) else ", ".join(f["value"])
         parts.append(f"<div class=q><div>{e(f['label'])}{' *' if f['required'] else ''}</div>")
@@ -87,6 +89,9 @@ def job_page(row, token):
     if row["status"] not in ("submitted", "applied_by_you"):
         buttons.append("<button name=do value=applied_by_you>I applied myself</button><button name=do value=dismissed>Dismiss</button>")
     parts.append(f"<div class=row>{''.join(buttons)}</div></form>")
+    if cards:
+        parts.append("<h2>Interview practice</h2>" + "".join(f"<details class=q><summary>{e(c['question'])}</summary><blockquote>{e(c['quote'])}<br><span class=dim>{e(c['source'])}</span></blockquote>"
+                                                               f"<div class=dim>Explain: {e(c['listen_for'])}</div></details>" for c in cards))
     if row["screenshot"]:
         parts.append(f"<h2>Filled form</h2><img alt='Screenshot of the filled form' src='/shot?key={quote(row['key'])}'>")
     return "".join(parts)
@@ -141,7 +146,7 @@ def serve(settings, port=8787):
                 return self.reply(reliability_page(store))
             row = store.get(parse_qs(url.query).get("key", [""])[0])
             if row and url.path == "/job":
-                return self.reply(job_page(row, token))
+                return self.reply(job_page(row, token, store.cards(row["key"])))
             if row and url.path == "/shot" and row["screenshot"] and Path(row["screenshot"]).exists():
                 return self.reply(Path(row["screenshot"]).read_bytes(), "image/png")
             self.reply("Not found", code=404)

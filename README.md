@@ -37,6 +37,11 @@ flowchart LR
 
 The numbers are `again_after_days` and `ask_after_per_company` in `settings.toml`. My start date also depends on the term.
 
+**What each company was told.** Every application keeps its answers, the quotes behind them, and the resume that was sent.
+
+- Before a new one goes out, it's compared with your resume and with earlier applications. If one says a project cut costs by 30% and another says 45%, it stops and shows you both lines.
+- When you get an interview, `applier interview NAME` asks about the specific things you told that company. Type an answer and it points out anything that clashes with your application.
+
 It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve captchas, or hide that it's a browser. If a site shows a bot check, or a posting asks for no AI help, that application is left to you.
 
 ## Set up
@@ -87,6 +92,7 @@ It starts in **practice mode**: forms get filled in and a screenshot is saved, b
 | `.venv/bin/applier find` | Lists matching jobs and does nothing else |
 | `.venv/bin/applier status` | Counts, recent runs and AI usage |
 | `.venv/bin/applier ask "Tell us about a hard bug"` | Tries one question against your notes |
+| `.venv/bin/applier interview Acme` | Practice questions on what you told Acme. `--list` just prints them |
 | `.venv/bin/applier pause` | Stops all runs until `.venv/bin/applier resume` |
 
 ### Run it every day
@@ -111,7 +117,7 @@ If more than 5% of recent jobs go wrong (counted from ten jobs up), it keeps pre
 
 ## How well it does
 
-`python evals/run.py` runs everything against a made-up student. Results from December 31, 2026 with Claude Opus 5.6:
+`python evals/run.py` runs everything against a made-up student. Results from December 31, 2026 and January 1, 2027 with Claude Opus 5.6:
 
 | Step | Result |
 |---|---|
@@ -122,6 +128,8 @@ If more than 5% of recent jobs go wrong (counted from ten jobs up), it keeps pre
 | Job fit judged correctly | 7 of 7 |
 | False claims caught by the checker | 5 of 5 |
 | Questions answered or declined correctly | 6 of 6 |
+| Contradictions with the resume or an earlier application caught | 8 of 8 |
+| Matching answers left alone | 8 of 8 |
 
 These sets are small and I wrote them myself, so read them as a check that nothing is broken, not as an accuracy rate. The search result is why embeddings are off by default: letting the router see the note headings helped more, with nothing extra to install.
 

@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import backup, canary, forms, llm, ops, pipeline, rag, web
+from . import backup, canary, claims, forms, jobs, llm, ops, pipeline, rag, web
 from .settings import Settings
 from .store import Store
 
@@ -40,6 +40,10 @@ def command():
     sub.add_parser("pause")
     sub.add_parser("resume")
     sub.add_parser("canary", help="check that the real forms still work with this code")
+    interview = sub.add_parser("interview", help="practise on what you told one company")
+    interview.add_argument("company")
+    interview.add_argument("--list", action="store_true", help="just print the questions")
+    interview.add_argument("--fresh", action="store_true", help="write new questions")
     ask = sub.add_parser("ask", help="draft one answer from your notes")
     ask.add_argument("question")
     args = parser.parse_args()
@@ -126,6 +130,8 @@ def command():
                     result.update(pipeline.run(settings, store, ai, notes, args.limit, args.show))
             except pipeline.Stopped as stop:
                 sys.exit(f"Stopped early: {stop}")
+        elif args.command == "interview":
+            interview_practice(settings, store, ai, args)
         else:
             from .agents import grounded_answer, route
             from .answers import Field
@@ -136,6 +142,38 @@ def command():
                 print(f'  "{claim["quote"]}" ({claim["source"]})')
             if problems:
                 print("Failed its check: " + "; ".join(problems))
+
+
+def interview_practice(settings, store, ai, args):
+    rows = [r for r, _ in claims.told(store) if args.company.lower() in r["company"].lower()]
+    if not rows:
+        sys.exit("Nothing was sent or filled in for a company with that name.")
+    for row in rows[1:]:
+        print(f"Also: {row['company']}, {row['title']}")
+    row = rows[0]
+    path = claims.sent_resume(settings.data, row)
+    resume = claims.resume_text(path) if path else ""
+    cards = [] if args.fresh else store.cards(row["key"])
+    if not cards:
+        try:
+            posting = jobs.description(pipeline.as_job(row))
+        except Exception:   # the posting is often gone by the time you get an interview
+            posting = ""
+        cards = store.cards(row["key"], claims.questions(ai, row, resume, posting))
+    print(f"{row['company']}, {row['title']}. {len(cards)} questions about what you told them.\n")
+    for n, card in enumerate(cards, 1):
+        print(f"{n}. {card['question']}\n   You told them: \"{card['quote']}\" ({card['source']})")
+        if args.list:
+            print(f"   Explain: {card['listen_for']}\n")
+            continue
+        said = input("   Your answer (Enter to skip, q to stop): ").strip()
+        if said.lower() == "q":
+            break
+        if said:
+            heard = claims.grade(ai, card, said, row, resume)
+            print("".join(f"   Clashes: {c}\n" for c in heard["clashes"]) + (f"   Add: {heard['missing']}\n" if heard["missing"] else "") + ("   Solid.\n" if heard["solid"] else ""))
+        else:
+            print(f"   Explain: {card['listen_for']}\n")
 
 
 def check(settings, index):

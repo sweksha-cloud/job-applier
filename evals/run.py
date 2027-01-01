@@ -1,4 +1,4 @@
-"""Measures each AI step on a made-up student. Costs a little: about 40 short AI calls.
+"""Measures each AI step on a made-up student. Costs a little: about 60 short AI calls.
 
 python evals/run.py              all parts
 python evals/run.py retrieval    just one part
@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from applier import agents, llm, rag
+from applier import agents, claims, llm, rag
 from applier.answers import Field
 from applier.settings import Settings
 
@@ -100,8 +100,19 @@ def writer(ai):
     return {"answered or declined correctly": f"{sum(r[0] for r in rows)}/{len(rows)}"}, [r[1] for r in rows if not r[0]]
 
 
+def consistency(ai):
+    def one(case):
+        answer, resume, earlier, clashes = case
+        sources = {name: text for name, text in (("your resume", resume), ("Nimbus, Robotics Intern", earlier)) if text}
+        found = claims.compare(ai, [{"label": "Tell us about your work", "value": answer}], sources)
+        return clashes, bool(found), f"{answer[:80]} -> {[(c['mine'], c['theirs']) for c in found]}"
+    rows = run_cases("consistency", one)
+    bad, fine = [r for r in rows if r[0]], [r for r in rows if not r[0]]
+    return {"contradictions caught": f"{sum(r[1] for r in bad)}/{len(bad)}", "matching answers left alone": f"{sum(not r[1] for r in fine)}/{len(fine)}"}, [r[2] for r in rows if r[0] != r[1]]
+
+
 def main():
-    parts = sys.argv[1:] or ["retrieval", "router", "matcher", "checker", "writer"]
+    parts = sys.argv[1:] or ["retrieval", "router", "matcher", "checker", "writer", "consistency"]
     settings = Settings()["ai"]
     ai = llm.AI(llm.pick_backend(settings))
     report = {}
@@ -110,7 +121,7 @@ def main():
         scores, misses = globals()[part](ai)
         report[part] = {**scores, "misses": misses}
         print(f"{part} ({time.time() - started:.0f}s)", *(f"  {k}: {v}" for k, v in scores.items()), *(f"  missed: {m}" for m in misses), sep="\n")
-    if len(parts) == 5:
+    if len(parts) == 6:
         (HERE / "latest.json").write_text(json.dumps({"date": time.strftime("%Y-%m-%d"), "model": settings["model"], "effort": settings["effort"], "results": report}, indent=1) + "\n")
 
 

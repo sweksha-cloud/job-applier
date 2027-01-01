@@ -29,6 +29,8 @@ create index events_at on events (at);
 """, """
 alter table jobs add column term text default '';
 alter table jobs add column approved int default 0;
+""", """
+create table practice (key text primary key, at text, cards text);
 """]
 # found -> skipped | needs_you | ready -> practiced | submitting -> submitted | unsure
 DONE = ("submitting", "submitted", "unsure", "applied_by_you", "dismissed")
@@ -212,6 +214,14 @@ class Store:
     def saved_answer(self, question):
         row = self.db.execute("select answer from saved_answers where question=?", (same_text(question),)).fetchone()
         return row["answer"] if row else None
+
+    def cards(self, key, cards=None):
+        """Interview questions for one application."""
+        if cards is not None:
+            with self.db:
+                self.db.execute("insert or replace into practice values(?,?,?)", (key, now(), json.dumps(cards)))
+        row = self.db.execute("select cards from practice where key=?", (key,)).fetchone()
+        return json.loads(row["cards"]) if row else []
 
     def log_ai(self, step, model, tokens_in, tokens_out, seconds, ok):
         with self.db:

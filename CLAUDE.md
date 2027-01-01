@@ -18,6 +18,7 @@ Fills out and submits real job applications under a real person's name. A wrong 
 - `cli.py` commands, `pipeline.py` the order of steps, `store.py` SQLite and job statuses
 - `jobs.py` feed and filters, `forms.py` everything that touches a page
 - `repeats.py` what counts as the same job, and when to ask
+- `claims.py` what each company was told, contradictions, interview practice
 - `answers.py` fixed answers, `agents.py` the four AI roles, `rag.py` note search, `llm.py` API or `claude` command
 - `ops.py` run history, health check, notifications, one run at a time
 - `backup.py` checked backups and restore, `deploy/release.sh` releases, rollback and the schedule
@@ -39,6 +40,7 @@ After changing dependencies: `uv pip compile --universal --python-version 3.12 -
 Actions are pinned by commit. Check workflow edits with `actionlint` and `zizmor --offline .`.
 
 ## Things that surprised me
+- Anything between the claim and the click that can crash leaves a job marked as sent when it wasn't. The drills caught this once. Do extra work before the claim.
 - Catching a broad error as "posting closed" once hid a missing setting and skipped good jobs. Only `jobs.Closed` means closed.
 - The `claude` command can't find its login without `USER`, so the scheduled job sets it.
 - Ashby puts a new random code in some field ids on every load. `steady()` in `forms.py` removes it.
