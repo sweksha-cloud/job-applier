@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from applier.answers import Answer, Field, in_range, settle, start_for
+from applier import jobs
 from applier.pipeline import pick_resume
 from applier.repeats import compare, role_words, stated_limit, term_of, too_many
 from applier.store import Store
@@ -144,3 +145,12 @@ def test_the_title_can_pick_a_different_resume(tmp_path):
     picked = [Path(pick_resume(profile, role, title)).stem for role, title in
               (("AI/ML", "AI Engineer Intern"), ("AI/ML", "Machine Learning Intern"), ("SWE", "Software Intern"))]
     assert picked == ["ai", "ml", "swe"]
+
+
+def test_short_links_are_followed_and_not_listed_twice(monkeypatch):
+    real = "https://job-boards.greenhouse.io/acme/jobs/11"
+    monkeypatch.setattr(jobs, "real_url", lambda url: real if url.endswith("/a") else url)
+    rows = [{"u": u, "c": "Acme", "t": "Product Manager Intern", "rc": "PM"} for u in (real, "https://go.vansh.nyc/a", "https://go.vansh.nyc/b")]
+    rules = {"sites": ["greenhouse"], "roles": ["PM"], "seasons": [], "exclude_companies": [], "exclude_title_words": [], "include_places": [], "max_age_days": 21}
+    found, skipped = jobs.find(rules, rows)
+    assert [j["url"] for j in found] == [real] and skipped == {"unsupported application site": 1}

@@ -12,7 +12,7 @@ send_unread = []
 [jobs]
 feed = "https://sweksha-cloud.github.io/internship-radar/postings.json"
 sites = ["greenhouse", "lever", "ashby"]
-roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE"]
+roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE", "PM", "Data", "Solutions"]
 seasons = []                  # empty means any term
 include_places = []
 exclude_companies = []

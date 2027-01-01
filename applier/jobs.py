@@ -4,6 +4,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from . import repeats
@@ -13,6 +14,8 @@ SITES = {
     "lever": re.compile(r"https://jobs\.lever\.co/([\w.-]+)/([0-9a-f-]{36})"),
     "ashby": re.compile(r"https://jobs\.ashbyhq\.com/([\w.%-]+)/([0-9a-f-]{36})"),
 }
+
+SHORT = re.compile(r"https://go\.vansh\.nyc/")   # a job list that hides the real address behind its own
 
 
 class Closed(Exception):
@@ -28,6 +31,22 @@ def fetch_json(url):
         if error.code in (404, 410):
             raise Closed("the posting is closed") from error
         raise
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def real_url(url):
+    """Where a short link goes, without opening that page. Gives the link back if it can't tell."""
+    try:
+        urllib.request.build_opener(_Stay).open(urllib.request.Request(url, headers={"User-Agent": "job-applier/0.1"}), timeout=15).close()
+    except urllib.error.HTTPError as error:
+        return error.headers.get("Location") or url
+    except OSError:
+        pass
+    return url
 
 
 def site_of(url):
@@ -72,13 +91,20 @@ def why_not(row, rules, today=None):
 
 def find(rules, rows=None):
     rows = fetch_json(rules["feed"]) if rows is None else rows
-    jobs, skipped = [], {}
+    short = [r for r in rows if SHORT.match(r["u"]) and r.get("rc") in rules["roles"]]
+    with ThreadPoolExecutor(4) as pool:
+        for row, url in zip(short, pool.map(lambda r: real_url(r["u"]), short), strict=True):
+            row["u"] = url
+    jobs, skipped, seen = [], {}, set()
     for row in rows:
         reason = why_not(row, rules)
         if reason:
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
         site, board, job_id = site_of(row["u"])
+        if job_id in seen:
+            continue
+        seen.add(job_id)
         jobs.append({"key": f"{site}:{job_id}", "company": row["c"], "title": row["t"], "role": row["rc"], "term": repeats.term_of(row["t"], row.get("s")),
                      "site": site, "board": board, "job_id": job_id, "url": form_url(site, board, job_id)})
     return jobs, skipped
