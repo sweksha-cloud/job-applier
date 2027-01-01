@@ -3,12 +3,17 @@ import html
 import json
 import re
 import secrets
+import subprocess
+import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
+from . import summary
 from .answers import pick
 from .ops import problems, promises
+from .pipeline import can_finish
 from .store import Store
 
 NAMES = {"needs_you": "Needs you", "ready": "Ready", "practiced": "Practiced", "submitted": "Sent", "unsure": "Check these",
@@ -26,7 +31,7 @@ e = html.escape
 def list_page(store, token):
     parts = [f"<div class=top><h1>Applications</h1><form method=post action=/pause><input type=hidden name=token value={token}>"
              f"<button>{'Resume' if store.flag('paused') == 'yes' else 'Pause everything'}</button></form></div>"]
-    parts.append("<p><a href='/reliability'>Reliability</a></p>")
+    parts.append("<p><a href='/waiting'>Waiting for you</a> · <a href='/summary'>Last run</a> · <a href='/reliability'>Reliability</a></p>")
     rows = store.all()
     if not rows:
         parts.append("<p>Nothing yet. Run <code>applier run</code> to look for jobs.</p>")
@@ -36,6 +41,86 @@ def list_page(store, token):
             parts.append(f"<h2>{name} ({len(group)})</h2>")
             parts += [f"<div class=job><a href='/job?key={quote(r['key'])}'>{e(r['company'])}: {e(r['title'])}</a><div class=dim>{e(r['reason'] or '')}</div></div>" for r in group]
     return "".join(parts)
+
+
+def summary_page(store, days=None):
+    found = summary.build(store, days)
+    parts = [f"<p><a href='/'>All applications</a> · <a href='/waiting'>Waiting for you</a> · <a href='/summary{'' if days else '?days=7'}'>{'Last run' if days else 'Last 7 days'}</a></p>"
+             f"<h1>{e(summary.heading(found))}</h1><p>{found['week']} sent in the last 7 days, {found['total']} in total. {found['untouched']} still to look at.</p>"]
+    for name, title in summary.GROUPS.items():
+        rows = found["groups"][name]
+        if not rows and name != "sent":
+            continue
+        roles = ", ".join(f"{n} {role}" for role, n in found["roles"].most_common()) if name == "sent" else ""
+        parts.append(f"<h2>{title} ({len(rows)})</h2>" + (f"<p class=dim>{e(roles)}</p>" if roles else ""))
+        parts += [f"<div class=job><a href='/job?key={quote(r['key'])}'>{e(r['company'])}: {e(r['title'])}</a> <span class=dim>{e(r['role'])}</span><div class=dim>{e(r['why'])}</div></div>" for r in rows]
+    return "".join(parts) + (f"<p class=dim>{e(found['search'])}</p>" if found["search"] else "")
+
+
+def box(name, f):
+    """The box for one answer, filled in with the draft if there is one."""
+    value = f["value"] if not isinstance(f["value"], list) else ", ".join(f["value"])
+    if f["options"]:
+        return f"<select name='{e(name)}' aria-label='{e(f['label'])}'><option value=''>Choose</option>" + "".join(f"<option>{e(o)}</option>" for o in f["options"]) + "</select>"
+    if f["kind"] == "long_text" or value:
+        return f"<textarea name='{e(name)}' aria-label='{e(f['label'])}'>{e(str(value or ''))}</textarea>"
+    return f"<input type=text name='{e(name)}' aria-label='{e(f['label'])}'>"
+
+
+def waiting_page(settings, store, token):
+    """Every open question and draft in one place."""
+    rows = [r for r in store.all("needs_you") + store.all("practiced") + store.all("ready")]
+    parts, alone = [], []
+    for row in rows:
+        packet = json.loads(row["packet"] or "{}")
+        asks = [(i, f) for i, f in enumerate(packet.get("fields", [])) if f["ask"]]
+        done = can_finish(row, settings)
+        if not packet.get("fields") or not asks and not done and row["status"] == "needs_you":
+            alone.append(row)
+            continue
+        if row["status"] == "ready" and not done:
+            continue
+        fit = packet.get("fit", {})
+        note = row["reason"] if row["status"] == "needs_you" and not asks else "Answered and ready to send" if done else f"{fit.get('fit', 'unrated')} match: {fit.get('reason', '')}"
+        first = "queue" if row["status"] != "practiced" else "later"
+        choices = "".join(f"<option value={value}{' selected' if value == first else ''}>{name}</option>" for value, name in (("queue", "Send it"), ("later", "Leave it for later"), ("dismissed", "Dismiss it")))
+        parts.append(f"<h2><a href='/job?key={quote(row['key'])}'>{e(row['company'])}: {e(row['title'])}</a></h2><p class=dim>{e(note)}</p>")
+        for c in packet.get("conflicts", []):
+            parts.append(f"<div class=q><div class=ask>Doesn't match {e(c['where'])}</div><div>Here: {e(c['mine'])}<br>There: {e(c['theirs'])}</div></div>")
+        for i, f in asks:
+            keep = "" if f["proof"] else f"<label class=dim><input type=checkbox name='{e(row['key'])}|keep{i}' value=1> Use this answer whenever this exact question comes up</label>"
+            parts.append(f"<div class=q><div>{e(f['label'])}</div><div class=dim>{e(f['ask'])}</div>{box(row['key'] + '|f' + str(i), f)}{keep}</div>")
+        parts.append(f"<div class=row><select name='{e(row['key'])}|do' aria-label='What to do with {e(row['company'])}'>{choices}</select></div>")
+    top = "<p><a href='/'>All applications</a> · <a href='/summary'>Last run</a></p><h1>Waiting for you</h1>"
+    if parts:
+        send = "<button class=main name=then value=send>Save and send now</button>" if settings["run"]["mode"] == "auto" else ""
+        top += ("<p>Anything in a box is a draft you can change. Jobs set to \"Send it\" go out once nothing is blank. If a site emails you a code, a window stays open for you to type it in.</p>"
+                f"<form method=post action=/waiting><input type=hidden name=token value={token}>{''.join(parts)}<div class=row>{send}<button name=then value=save>Save for the next run</button></div></form>")
+    else:
+        top += "<p>Nothing to answer.</p>"
+    if alone:
+        top += "<h2>Only you can do these</h2>" + "".join(f"<div class=job><a href='/job?key={quote(r['key'])}'>{e(r['company'])}: {e(r['title'])}</a><div class=dim>{e(r['reason'])}</div></div>" for r in alone)
+    return top
+
+
+def save_all(store, form):
+    """Takes the answers for every job on the waiting page."""
+    for name in form:
+        key, _, what = name.rpartition("|")
+        row = store.get(key) if what == "do" else None
+        choice = form[name][0]
+        if not row or row["status"] not in ("needs_you", "practiced", "ready") or choice == "later":
+            continue
+        if choice == "dismissed":
+            store.set(key, "dismissed")
+        elif row["status"] == "practiced":
+            queue(store, row)
+        elif row["status"] == "needs_you" and any(f["ask"] for f in json.loads(row["packet"])["fields"]):
+            save(store, row, {n.rpartition("|")[2]: v for n, v in form.items() if n.rpartition("|")[0] == key})
+
+
+def queue(store, row):
+    store.set(row["key"], "ready", "you approved it", {**json.loads(row["packet"]), "go": True})
 
 
 def reliability_page(store):
@@ -67,12 +152,7 @@ def job_page(row, token, cards=()):
         parts.append(f"<div class=q><div>{e(f['label'])}{' *' if f['required'] else ''}</div>")
         if f["ask"] and row["status"] == "needs_you":
             parts.append(f"<div class=ask>{e(f['ask'])}</div>")
-            if f["options"]:
-                parts.append(f"<select name=f{i}><option value=''>Choose</option>" + "".join(f"<option>{e(o)}</option>" for o in f["options"]) + "</select>")
-            elif f["kind"] == "long_text" or value:
-                parts.append(f"<textarea name=f{i}>{e(value or '')}</textarea>")
-            else:
-                parts.append(f"<input type=text name=f{i}>")
+            parts.append(box(f"f{i}", f))
             if not f["proof"]:
                 parts.append(f"<label class=dim><input type=checkbox name=keep{i} value=1> Use this answer whenever this exact question comes up</label>")
         else:
@@ -112,10 +192,17 @@ def save(store, row, form):
         if form.get(f"keep{i}"):
             store.save_answer(f["label"], text)
     left = sum(1 for f in packet["fields"] if f["ask"])
+    packet["go"] = not left   # you've seen it and answered everything, so it can go out
     store.set(row["key"], "needs_you" if left else "ready", f"{left} left for you" if left else "", packet)
 
 
-def serve(settings, port=8787):
+def send_now(settings):
+    """Starts `applier finish`, which opens its own browser windows."""
+    with open(settings.data / "finish.log", "w") as log:
+        subprocess.Popen([sys.executable, "-m", "applier.cli", "finish"], stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def serve(settings, port=8787, hours=None):
     token, path = secrets.token_urlsafe(24), settings.data / "applier.db"
     hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
@@ -142,6 +229,11 @@ def serve(settings, port=8787):
             store, url = Store(path), urlparse(self.path)
             if url.path == "/":
                 return self.reply(list_page(store, token))
+            if url.path == "/summary":
+                days = parse_qs(url.query).get("days", [""])[0]
+                return self.reply(summary_page(store, int(days) if days.isdigit() else None))
+            if url.path == "/waiting":
+                return self.reply(waiting_page(settings, store, token))
             if url.path == "/reliability":
                 return self.reply(reliability_page(store))
             row = store.get(parse_qs(url.query).get("key", [""])[0])
@@ -159,6 +251,11 @@ def serve(settings, port=8787):
             if self.path == "/pause":
                 store.flag("paused", "no" if store.flag("paused") == "yes" else "yes")
                 return self.go("/")
+            if self.path == "/waiting":
+                save_all(store, form)
+                if form.get("then") == ["send"] and settings["run"]["mode"] == "auto":
+                    send_now(settings)
+                return self.go("/")
             row, do = store.get(form.get("key", [""])[0]), form.get("do", ["save"])[0]
             if not row:
                 return self.reply("Not found", code=404)
@@ -167,7 +264,7 @@ def serve(settings, port=8787):
             elif do == "again" and row["status"] == "needs_you":
                 store.approve(row["key"])
             elif do == "ready" and row["status"] == "practiced":
-                store.set(row["key"], "ready", "you approved it")
+                queue(store, row)
             elif do in ("applied_by_you", "dismissed") and row["status"] != "submitted":
                 store.set(row["key"], do)
             self.go("/job?key=" + quote(row["key"]))
@@ -176,4 +273,9 @@ def serve(settings, port=8787):
             pass
 
     print(f"Open http://127.0.0.1:{port} (Ctrl+C to stop)")
-    ThreadingHTTPServer(("127.0.0.1", port), Page).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Page)
+    if hours:
+        timer = threading.Timer(hours * 3600, server.shutdown)
+        timer.daemon = True
+        timer.start()
+    server.serve_forever()

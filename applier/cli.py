@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import backup, canary, claims, forms, jobs, llm, ops, pipeline, rag, web
+from . import backup, canary, claims, forms, jobs, llm, ops, pipeline, rag, summary, web
 from .settings import Settings
 from .store import Store
 
@@ -36,7 +36,11 @@ def command():
     restore = sub.add_parser("restore", help="go back to a backup without forgetting what was sent")
     restore.add_argument("file", nargs="?", help="newest good one if left out")
     sub.add_parser("selftest", help="check that this version can start with your files; sends nothing")
-    sub.add_parser("web", help="open the review page")
+    page = sub.add_parser("web", help="open the review page")
+    page.add_argument("--hours", type=float, help="close it after this long")
+    sub.add_parser("finish", help="send what you've answered, in a window where you can type an emailed code")
+    last = sub.add_parser("summary", help="what the last run sent, what it didn't, and why")
+    last.add_argument("--days", type=int, help="the last few days instead")
     sub.add_parser("pause")
     sub.add_parser("resume")
     sub.add_parser("canary", help="check that the real forms still work with this code")
@@ -108,6 +112,12 @@ def command():
         if args.command == "resume":
             store.flag("trusted_since", datetime.now(timezone.utc).isoformat(timespec="seconds"))
         print("Paused." if args.command == "pause" else "Running again.")
+    elif args.command == "summary":
+        print(summary.text(summary.build(store, args.days)))
+    elif args.command == "finish":
+        with ops.only_one(settings.data):
+            backup.make(settings.data)
+            pipeline.finish_with_you(settings, store)
     elif args.command == "backup":
         print(f"Saved and checked {backup.make(settings.data)}")
     elif args.command == "selftest":
@@ -117,12 +127,13 @@ def command():
         print("This version starts fine.")
     elif args.command == "web":
         try:
-            web.serve(settings)
+            web.serve(settings, hours=args.hours)
         except KeyboardInterrupt:
             pass
     else:
         ai, notes = llm.AI(llm.pick_backend(settings["ai"]), store), rag.load(index)
         if args.command == "run":
+            ops.stay_awake()
             try:
                 with ops.recorded(store, settings.data) as result:
                     if args.daily_after is not None:
@@ -130,6 +141,10 @@ def command():
                     result.update(pipeline.run(settings, store, ai, notes, args.limit, args.show))
             except pipeline.Stopped as stop:
                 sys.exit(f"Stopped early: {stop}")
+            finally:
+                print("\n" + summary.text(summary.build(store)))
+                if args.daily_after is not None:
+                    ops.show_summary(settings.data)
         elif args.command == "interview":
             interview_practice(settings, store, ai, args)
         else:

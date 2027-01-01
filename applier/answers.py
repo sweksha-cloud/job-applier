@@ -22,6 +22,7 @@ class Answer:
     value: object = None   # None means leave blank
     source: str = ""       # where it came from, shown on the review page
     ask: str = ""          # set when you need to answer
+    stop: str = ""         # why the whole job isn't open to you
 
 
 BLANK = Answer(None, "left blank (optional)")
@@ -55,7 +56,8 @@ PREFERENCES = [
     (r"(desired|expected).*(pay|rate|salary|compensation)|(pay|salary|compensation) expectation", "pay"),
     (r"^how did you (first )?(hear|find|learn)", "how_heard"),
 ]
-SELF_ID = r"\bgender|\brace\b|racial|ethnic|hispanic|latin[oax]\b|veteran|disabilit|sexual orientation|transgender|pronoun|lgbt"
+SELF_ID = (r"\bgender|\brace\b|racial|ethnic|hispanic|latin[oax]\b|veteran|disabilit|sexual orientation|transgender|pronoun|lgbt|"
+           r"lesbian|\bgay\b|bisexual|which (categories|communities|of the following communities) (describe|do you)")
 DECLINE = r"declin|prefer not|(do not|don.?t) (wish|want) to|not to (say|answer|disclose)|choose not"
 AI_WORDS = r"\b(ai|a\.i\.|artificial intelligence|chatgpt|llms?|generative|claude|automated tools?)\b"
 NOT_ALLOWED = r"\b(without|not|never|avoid|refrain|prohibit\w*|\w+n['’]t)\b"
@@ -196,6 +198,9 @@ def settle(field, given, profile, posting, term):
         if not start:
             return Answer(ask="no start date saved for this term")
         return start_answer(field, given, start) if field.options else Answer(start, f"start date for {term or 'any term'}")
+    if given.source == "education.major, if the posting lists it":
+        major = profile.get("education", {}).get("major", "").lower()
+        return give(field, "Yes", "education.major, listed in the posting") if major and major in posting.lower() else Answer(ask="asks about your major")
     if given.source == "preferences.end_date" and not term.startswith("summer"):
         return Answer(ask="your saved end date is for summer, and this may be another term")
     return given
@@ -233,6 +238,91 @@ def citizens_only(posting, facts):
     return False
 
 
+# A statement with any of these asks for more than "my answers are true" or "you may read my data".
+MORE_THAN_THAT = (r"arbitrat|waiv|releas|at-will|background|criminal|convict|drug|screening|credit (check|report|history)|referenc|investigat|authori[sz]e|non-?compete|"
+                  r"non-?disclos|confidential|invention|market|promotion|newsletter|\bsms\b|text messag|\bsell\b|citizen|eligib|18 years|export|relocat|"
+                  r"own work|myself|written by|assist|talent (pool|community)|future (roles|openings|opportunit)")
+AGREES = r"^(yes|i (agree|acknowledge|consent|confirm|certify|accept|understand|have read)|agree|acknowledged?|accept|confirm|consent)\b"
+
+
+def standing(field, text, wants):
+    """Answers you gave once for every application ([defaults] in the profile), or None."""
+    choices = " ".join(field.options).lower()
+    negative = re.search(r"\b(not|without|unless|never|opt out)\b|n['’]t\b", text)
+    if field.options and wants.get("text_messages") and re.search(r"text messag|\bsms\b", text + " " + choices) \
+            and re.search(r"consent|agree|opt|receiv|permission", text + " " + choices) and not negative:
+        return give(field, wants["text_messages"], "defaults.text_messages")
+    if field.options and wants.get("disability") and not negative and not re.search(r"veteran|accommodat|assist", text):
+        if re.search(r"^(do you (have|identify)|have you|are you|disability|voluntary)\b.*disabilit|^disability", text) \
+                or re.match(r"please (check|select) one", text) and "have a disability" in choices:
+            return give(field, wants["disability"], "defaults.disability")
+    if field.options and wants.get("contract_limits") and not negative and len(text) < 260 \
+            and re.match(r"(do you (currently )?have|are you (currently )?(subject to|bound by|a party to|party to))\b", text) \
+            and re.search(r"contractual (restriction|limitation|obligation)|non-?compete|(agreement|contract|obligation).*\b(restrict|limit|prevent|prohibit|interfere|conflict)", text) \
+            and not re.search(r"confidential|non-?disclos|\bnda\b|invention|criminal|convict|clearance|visa|sponsor", text):
+        return give(field, wants["contract_limits"], "defaults.contract_limits")
+    if field.required and field.options and not re.search(MORE_THAN_THAT, text) and not re.search(AI_WORDS, text):
+        truth = re.search(r"\b(certify|confirm|attest|declare|affirm|acknowledge|agree)\b.*\b(true|correct|accurate|complete|truthful)\b", text) and re.search(r"application|information|answers", text)
+        privacy = re.search(r"privacy (notice|policy|statement)|personal (data|information)", text) and re.search(r"collect|process|acknowledg|consent|agree|read", text)
+        if "truth" in wants.get("agree", []) and truth or "privacy" in wants.get("agree", []) and privacy and not truth:
+            fits = [o for o in field.options if re.search(AGREES, o.strip().lower())]
+            if len(fits) == 1:
+                return Answer(fits if field.kind == "choices" else fits[0], "defaults.agree")
+    return None
+
+
+def leftover(field, profile, before=None):
+    """Required boxes with nothing to say: "if yes, explain" after a No, and "anything else?". None when it isn't one."""
+    filler, text = profile.get("defaults", {}).get("nothing_to_add"), clean(field.label).lower()
+    if not filler or not field.required or field.options or field.kind not in ("text", "long_text"):
+        return None
+    if re.match(r"if (you (answered|selected|said),? )?[\"“']?(yes|so)\b", text) and not re.search(r"\b(any|above|no|not)\b", text):
+        said = str(before["value"]).lower() if before and not before["ask"] and before["options"] and isinstance(before["value"], str) else ""
+        return Answer(filler, "you answered no above") if re.match(r"(no|n/a)\b", said) else None
+    if re.search(r"(anything|something) else\b|additional (information|comments|requirements)|elaborate on any", text) and not re.search(r"interest|about yourself|why|project|experience", text):
+        return Answer(filler, "nothing to add")
+    return None
+
+
+def class_year(graduation, fall):
+    """Your class in the fall of a year, for a spring or summer graduation."""
+    done = month(graduation or "")
+    if not done or done[1] > 6:
+        return ""
+    return {1: "senior", 2: "junior", 3: "sophomore", 4: "freshman"}.get(done[0] - fall, "")
+
+
+def study_time(field, text, profile):
+    """Class year and summer availability, worked out from your dates. None when it asks for anything more."""
+    if re.match(r"are you (currently )?enrolled in an? (graduate|master.?s|ph\.?d|doctoral)( degree)? program\b(?!.*\b(or|and)\b.*\b(undergrad|bachelor))", text) \
+            and profile.get("education", {}).get("degree", "").lower().startswith("bachelor"):
+        return give(field, "No", "education.degree")
+    if re.search(r"\b(not|master|phd|graduate (student|program|degree))\b", text):
+        return None
+    asked = re.match(r"(will|are) you (be )?(entering|going into|starting)\b.*\b(fall|autumn)( of)? (20\d\d)\??$", text)
+    names = re.findall(r"freshman|sophomore|junior|senior", text)
+    if asked and names:
+        mine = class_year(profile.get("education", {}).get("graduation"), int(asked[6]))
+        if not mine:
+            return Answer(ask="asks about your class year")
+        given = give(field, "Yes" if mine in names else "No", "education.graduation")
+        if mine not in names and field.required:
+            given.stop = f"only for a {', '.join(names[:-1]) + ' or ' if names[1:] else ''}{names[-1]} in fall {asked[6]}, and you'll be a {mine}"
+        return given
+    asked = re.match(r"(will|are|can) you (be )?(able|available)?\b.*\bsummer( of)? (20\d\d)\??$", text)
+    if asked and re.search(r"full[- ]time|week", text) and not re.search(r"on-?site|in[- ]person|hybrid|relocat|located|remote|office|extend|beyond|before|after|\b(may|june|july|august|september)\b", text):
+        wants = profile.get("preferences", {})
+        try:
+            start, end = (datetime.strptime(d, "%B %d, %Y") for d in (wants.get("start_dates", {}).get(f"summer {asked[5]}", ""), wants.get("end_date", "")))
+        except ValueError:
+            return Answer(ask="asks about your summer dates")
+        weeks = [int(n) for n in re.findall(r"(\d+)[- ]?\+?[- ]?weeks?", text)] or [int(n) * 4.3 for n in re.findall(r"(\d+)[- ]?months?", text)]
+        if end.year == start.year == int(asked[5]) and ((end - start).days + 1) / 7 >= max(weeks, default=0):
+            return give(field, "Yes", "your summer dates")
+        return Answer(ask="longer than your summer dates allow")
+    return None
+
+
 def from_rules(field, profile, store, company=""):
     """An Answer when a rule covers this field, or None when it needs reading."""
     label = clean(field.label)
@@ -246,13 +336,22 @@ def from_rules(field, profile, store, company=""):
         return None if re.search(r"resume|cv\b", text) else (
             Answer(ask="wants a file") if field.required else BLANK)
 
+    agreed = standing(field, text, profile.get("defaults", {}))
+    if agreed is not None:
+        return agreed
+
     contact, facts = profile.get("contact", {}), profile.get("facts", {})
     contact = {**contact, "preferred_name": contact.get("preferred_name") or contact.get("first_name", ""),
                "full_name": f"{contact.get('first_name', '')} {contact.get('last_name', '')}".strip()}
     studying = re.search(r"^are you (currently )?(pursuing|enrolled in|working toward|studying)( an?)? .*degree in (.+)", text)
-    if studying and not re.search(r"master|phd|doctora|graduate degree|\bnot\b", text):
+    if studying and not re.search(r"master|phd|doctora|\bgraduate degree|\bnot\b", text):
         major = profile.get("education", {}).get("major", "").lower()
+        if re.search(r"(related|following|listed|these|above).*(field|major|area|discipline)|field.*(listed|above|below)", studying[4]):
+            return Answer(source="education.major, if the posting lists it", ask="asks about your major")
         return give(field, "Yes", "education.major") if major and major in studying[4] else Answer(ask="asks about your major")
+    timed = study_time(field, text, profile) if field.options else None
+    if timed is not None:
+        return timed
     for rules, section, values in ((CONTACT, "contact", contact), (EDUCATION, "education", profile.get("education", {})),
                                    (PREFERENCES, "preferences", profile.get("preferences", {}))):
         for pattern, key in rules:
@@ -266,6 +365,10 @@ def from_rules(field, profile, store, company=""):
                 return Answer([option] if field.kind == "choices" else option, "declined to self-identify")
         return Answer(ask="asks about personal background") if field.required else BLANK
 
+    if facts.get("permanent_resident") == "Yes" and facts.get("needs_sponsorship") == "No" and re.search(r"sponsor|visa", text):
+        card = [o for o in field.options if re.search(r"green card|permanent resident", o.lower()) and not re.search(r"\bnot\b|require|need|will\b", o.lower())]
+        if len(card) == 1 and field.kind == "choice":
+            return Answer(card[0], "facts.permanent_resident")
     rights = work_rights(text, facts)
     if rights:
         value, source = rights
@@ -283,7 +386,7 @@ def from_rules(field, profile, store, company=""):
         return Answer(ask="asks about citizenship")
     if re.search(r"clearance|export control|itar|criminal|convicted|non-?compete|drug (test|screen)", text):
         return Answer(ask="legal or background question")
-    if re.search(r"(at least|over|are you) 18", text):
+    if re.search(r"(at least|over|are you) (the age of )?18", text):
         return give(field, facts.get("over_18", ""), "facts.over_18")
     if re.search(r"(previously|ever|before|former).{0,40}(work|employ|intern)", text) and \
             (company and company.lower() in text or re.search(r"\b(us|here|this company)\b", text)):

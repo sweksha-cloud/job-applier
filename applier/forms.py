@@ -3,11 +3,13 @@ import json
 import re
 from contextlib import contextmanager
 
+from playwright.sync_api import Error as PageError
+
 from .answers import Field, clean
 
 READY = {"greenhouse": "#first_name", "lever": "input[name=name]", "ashby": "#_systemfield_name"}
 SUBMIT = {"greenhouse": "button[type=submit]:has-text('Submit')", "lever": "#btn-submit", "ashby": "button:has-text('Submit Application')"}
-THANKS = r"thank you for (applying|your (application|interest))|application (was |has been )?(successfully )?(submitted|received)|we.ve received your application"
+THANKS = r"thank you for (applying|submitting your application|your (application|interest))|application (was |has been )?(successfully )?(submitted|received)|we.ve received your application"
 
 # Returns every visible question once, grouped by its box on the page.
 READ = r"""(site) => {
@@ -57,6 +59,9 @@ READ = r"""(site) => {
 }"""
 
 
+CODE = "the site emailed you a code to prove you're human"
+
+
 class NeedsPerson(Exception):
     pass
 
@@ -67,7 +72,7 @@ def browser_page(show=False):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not show)
         try:
-            yield browser.new_page(viewport={"width": 1100, "height": 1400})
+            yield browser.new_page(no_viewport=True) if show else browser.new_page(viewport={"width": 1100, "height": 1400})
         finally:
             browser.close()
 
@@ -209,7 +214,33 @@ def challenge(page):
     return False
 
 
-def submit(page, site):
+def thanked(page):
+    return bool(re.search(THANKS, page.locator("body").inner_text(), re.I) or re.search(r"/(thanks|confirmation)", page.url))
+
+
+def typed(page):
+    """How many boxes that weren't on the form before have something in them, like the one for the code."""
+    return page.evaluate("[...document.querySelectorAll('input:not([data-applier])')].filter(e => e.offsetParent && !['checkbox', 'radio', 'file'].includes(e.type) && e.value).length")
+
+
+def wait_for_person(page, minutes=10):
+    """You type the code and press submit. This only watches for the thank-you page."""
+    started, touched = typed(page), False
+    for _ in range(int(minutes * 60)):
+        try:
+            page.wait_for_timeout(1000)
+            if thanked(page):
+                return "submitted", ""
+            touched = touched or typed(page) > started
+        except PageError:
+            if page.is_closed():
+                break   # anything else is the page changing, so look again
+    if touched:
+        return "unsure", "you entered the code, but no confirmation message was seen"
+    raise NeedsPerson(CODE)
+
+
+def submit(page, site, person=False):
     """Press submit once. "submitted" only when the site says so."""
     if challenge(page):
         raise NeedsPerson("a bot check is showing")
@@ -222,6 +253,12 @@ def submit(page, site):
         if challenge(page):
             return "unsure", "a bot check appeared after pressing submit"
         body = page.locator("body").inner_text()
-        if re.search(THANKS, body, re.I) or re.search(r"/(thanks|confirmation)", page.url):
+        if thanked(page):
             return "submitted", ""
+        if re.search(r"verification code was sent .{0,120}to submit your application", body, re.I | re.S):
+            # the site says it isn't submitted until you type the code
+            if person:
+                print("  Type the code from your email into the window, then press submit there.", flush=True)
+                return wait_for_person(page)
+            raise NeedsPerson(CODE)
     return "unsure", "no confirmation message appeared"

@@ -24,6 +24,8 @@ flowchart LR
 - **Written answers.** The router looks at your note headings and picks what to search for. The writer has to attach an exact quote to every claim. Plain code checks that each quote exists and that every number is in one, then a second AI looks for anything exaggerated.
 - **Submitting.** The job is marked before the click, so a crash can't send it twice. It only counts as sent if the site says so. Otherwise it's listed under "Check these" and never retried.
 
+- **Sending on its own.** In auto mode it works through new jobs until it has sent the day's limit. Only good matches with nothing left to ask go out. A blocked one is saved with its answers and the next one gets its place.
+
 **Repeats.** Companies post the same internship every term, and some leave one up all year, so "never apply twice" isn't quite right.
 
 | The new posting is | What happens |
@@ -42,7 +44,7 @@ The numbers are `again_after_days` and `ask_after_per_company` in `settings.toml
 - Before a new one goes out, it's compared with your resume and with earlier applications. If one says a project cut costs by 30% and another says 45%, it stops and shows you both lines.
 - When you get an interview, `applier interview NAME` asks about the specific things you told that company. Type an answer and it points out anything that clashes with your application.
 
-It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve captchas, or hide that it's a browser. If a site shows a bot check, or a posting asks for no AI help, that application is left to you.
+It works with Greenhouse, Lever and Ashby. It doesn't create accounts, solve captchas, or hide that it's a browser. If a site emails a code to check that you're human, a window stays open for you to type it in. If a posting asks for no AI help, that application is left to you.
 
 ## Set up
 
@@ -56,7 +58,7 @@ mkdir -p private && cp profile.example.toml private/profile.toml
 echo "~/path/to/project-notes.md" > private/notes.txt
 ```
 
-1. Fill in `private/profile.toml`: your contact details, work authorization, start dates, and the path to each resume. Git ignores this folder.
+1. Fill in `private/profile.toml`: your contact details, work authorization, start dates, and the path to each resume. `[defaults]` holds answers you'd otherwise repeat on every form, like agreeing to a privacy notice. Git ignores this folder.
 2. List your project notes in `private/notes.txt`, one file per line. Written answers only use these.
 3. Choose roles and limits in `settings.toml`.
 4. For the API, run `ant auth login` or set `ANTHROPIC_API_KEY` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)). Skip this if you use the `claude` command.
@@ -77,19 +79,31 @@ Run these from the project folder, whenever you like.
 .venv/bin/applier run               # add --limit 3 for only three jobs, --show to watch the browser
 ```
 
-**2. Answer what it couldn't.** Leave this running and open http://127.0.0.1:8787. Press Ctrl+C to close it.
+**2. Answer what it couldn't.** Leave this running and open http://127.0.0.1:8787/waiting. Every open question and draft is on that one page. Press Ctrl+C to close it.
 
 ```sh
 .venv/bin/applier web
 ```
 
-**3. Run it again** to finish the ones you just answered.
+**3. Send those.** Press "Save and send now" on that page, or run this. Each form opens in a window, so you can type in a code if the site emails you one.
 
-It starts in **practice mode**: forms get filled in and a screenshot is saved, but nothing can be sent. When you trust it, set `mode = "auto"` in `settings.toml`, and runs will submit for real.
+```sh
+.venv/bin/applier finish
+```
+
+It starts in **practice mode**: forms get filled in and a screenshot is saved, but nothing can be sent. When you trust it, put this in `private/settings.toml`, and runs will submit for real:
+
+```toml
+[run]
+mode = "auto"
+```
+
+Anything in that file wins over `settings.toml`.
 
 | Other commands | |
 |---|---|
 | `.venv/bin/applier find` | Lists matching jobs and does nothing else |
+| `.venv/bin/applier summary` | What the last run sent, what it didn't, and why. `--days 7` covers a week |
 | `.venv/bin/applier status` | Counts, recent runs and AI usage |
 | `.venv/bin/applier ask "Tell us about a hard bug"` | Tries one question against your notes |
 | `.venv/bin/applier interview Acme` | Practice questions on what you told Acme. `--list` just prints them |
@@ -104,6 +118,8 @@ deploy/release.sh             # tests this code, tries it on a copy of your hist
 deploy/release.sh schedule    # runs at 10:00 or later that day, and checks at 18:00
 deploy/release.sh rollback    # back to the version before
 ```
+
+After each daily run, a summary opens in your browser with a link to whatever is waiting for you.
 
 The daily run uses a released copy, so half-finished edits in this folder can't touch it.
 

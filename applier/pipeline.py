@@ -15,9 +15,15 @@ def pick_resume(profile, role, title=""):
     return str(path) if path and path.is_file() else ""
 
 
-def answer_field(field, job, posting, profile, store, ai, notes, send_unread=()):
+class NotOpenToYou(Exception):
+    """A question showed that this job is for someone else."""
+
+
+def answer_field(field, job, posting, profile, store, ai, notes, send_unread=(), before=None):
     """Returns a dict for the packet: value, source, ask (why you're needed), and proof for written answers."""
-    ruled = answers.from_rules(field, profile, store, job["company"])
+    ruled = answers.leftover(field, profile, before) or answers.from_rules(field, profile, store, job["company"])
+    if ruled is not None and ruled.stop:
+        raise NotOpenToYou(ruled.stop)
     if ruled is None and field.kind == "file":
         resume = pick_resume(profile, job["role"], job.get("title", ""))
         ruled = answers.Answer(resume, Path(resume).name) if resume else answers.Answer(ask="no resume file is set")
@@ -49,7 +55,7 @@ def prepare(job, page, settings, profile, store, ai, notes):
     if answers.bans_ai(posting):
         return "needs_you", "the posting asks for no AI help, so this one is yours to write", {}
     if answers.citizens_only(posting, profile.get("facts", {})):
-        return "needs_you", "the posting seems to take US citizens only", {}
+        return "skipped", "US citizens only", {}
     limit, row = repeats.stated_limit(posting), store.get(job["key"])
     if limit and (why := store.similar(row, settings["jobs"]["again_after_days"], settings["jobs"]["ask_after_per_company"], limit)):
         return "needs_you", why, {}
@@ -65,7 +71,10 @@ def prepare(job, page, settings, profile, store, ai, notes):
     for field in forms.read_fields(page, job["site"], options):
         if answers.bans_ai(field.label):
             return "needs_you", "the form asks for no AI help, so this one is yours to write", {}
-        result = answer_field(field, job, posting, profile, store, ai, notes, settings["run"]["send_unread"])
+        try:
+            result = answer_field(field, job, posting, profile, store, ai, notes, settings["run"]["send_unread"], packet["fields"][-1] if packet["fields"] else None)
+        except NotOpenToYou as stop:
+            return "skipped", str(stop), {}
         packet["fields"].append({"id": field.id, "label": field.label, "kind": field.kind, "required": field.required,
                                  "options": field.options, **result})
     claims.check(ai, store, job["key"], packet)
@@ -79,8 +88,15 @@ def same_form(packet, fields):
     return [(f["id"], f["label"], f["options"]) for f in packet["fields"]] == [(f.id, f.label, f.options) for f in fields]
 
 
-def finish(job, packet, page, settings, store):
-    """Fill the live form, check every box, then submit (auto mode) or stop (practice mode)."""
+def may_send(packet, settings):
+    """Good matches go out by themselves. Anything else waits until you say so on the review page."""
+    return bool(packet.get("go")) or packet.get("fit", {}).get("fit") in settings["run"].get("send_fits", ["good"])
+
+
+def finish(job, packet, page, settings, store, hold=False, person=False):
+    """Fill the live form, check every box, then submit (auto mode) or stop (practice mode, or on hold).
+
+    With a person there, a site that emails a code gets time for it to be typed in."""
     forms.open_form(page, job)
     options = jobs.greenhouse_options(job) if job["site"] == "greenhouse" else None
     fields = forms.read_fields(page, job["site"], options)
@@ -88,21 +104,21 @@ def finish(job, packet, page, settings, store):
         store.set(job["key"], "found", "the form changed, so it will be prepared again", packet={})
         return "found"
     values = {f["id"]: f["value"] for f in packet["fields"]}
-    practice = settings["run"]["mode"] != "auto"
+    practice = hold or settings["run"]["mode"] != "auto"
     if practice:
         forms.block_sending(page)
     try:
         with store.step(job["key"], "fill in and check"):
             forms.fill(page, job, fields, values)
             wrong = forms.read_back(page, fields, values)
-        return _finish(job, page, settings, store, wrong, practice)
+        return _finish(job, page, settings, store, wrong, practice, person)
     finally:
         if practice:
             page.goto("about:blank")
             forms.allow_sending(page)
 
 
-def _finish(job, page, settings, store, wrong, practice):
+def _finish(job, page, settings, store, wrong, practice, person):
     shot = settings.data / "screenshots" / (job["key"].replace(":", "-") + ".png")
     shot.parent.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(shot), full_page=True)
@@ -115,19 +131,20 @@ def _finish(job, page, settings, store, wrong, practice):
     if store.flag("paused") == "yes":
         return "ready"
     claims.keep_resume(settings.data, job["key"], claims.fields_of(store.get(job["key"])))
-    if not store.claim(job["key"], settings["run"]["daily_limit"]):
+    if not store.claim(job["key"], 1000 if person else settings["run"]["daily_limit"]):
         return "ready"
     try:
         with store.step(job["key"], "send"):
-            status, reason = forms.submit(page, job["site"])
+            status, reason = forms.submit(page, job["site"], person) if person else forms.submit(page, job["site"])
     except forms.NeedsPerson as stop:
-        # raised before the click, so nothing was sent
+        # raised only when nothing was sent
         store.set(job["key"], "needs_you", str(stop), screenshot=shot)
         store.release(job["key"])
         return "needs_you"
     except Exception as error:
         status, reason = "unsure", f"stopped during submit: {type(error).__name__}"
-    page.screenshot(path=str(shot), full_page=True)
+    if not page.is_closed():
+        page.screenshot(path=str(shot), full_page=True)
     store.set(job["key"], status, reason, screenshot=shot)
     return status
 
@@ -182,10 +199,46 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
         say(f"{fixed} sent before the database was restored. They're under \"Check these\" and won't be sent again.")
     found, skipped = jobs.find(settings["jobs"])
     new = sum(store.add(job, settings["jobs"]["again_after_days"]) for job in found)
-    say(f"{len(found)} jobs match your rules, {new} new. Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items(), key=lambda x: -x[1])))
+    search = f"{len(found)} jobs match your rules, {new} new. Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items(), key=lambda x: -x[1]))
+    store.flag("last_search", search)
+    say(search)
     repeat_rules = (settings["jobs"]["again_after_days"], settings["jobs"]["ask_after_per_company"])
+    auto, limit_today, told = settings["run"]["mode"] == "auto", settings["run"]["daily_limit"], []
+
+    def enough():
+        return auto and store.sent_today() >= limit_today
+
+    def held():
+        why = auto and ops.sending_held(store)
+        if why and not told:
+            told.append(why)
+            say(f"Not sending: {why}")
+        return bool(why)
+
+    def count(status):
+        tally[status] = tally.get(status, 0) + 1
+        breaker.saw(status)
+
     with forms.browser_page(show) as page:
+        def complete(row):
+            job, packet = as_job(row), json.loads(row["packet"])
+            if why := store.similar(row, *repeat_rules):
+                store.set(job["key"], "needs_you", why)
+                return count("needs_you")
+            hold = auto and not may_send(packet, settings)
+            status = guarded(store, job["key"], lambda: finish(job, packet, page, settings, store, hold))
+            say(f"  finished {job['company']}: {job['title']} -> {status}")
+            count(status)
+
+        # the ones already answered go first, best matches before the rest
+        for row in sorted(store.all("ready"), key=lambda r: json.loads(r["packet"]).get("fit", {}).get("fit") != "good"):
+            if enough() or held():
+                break
+            complete(row)
+        # then one new job at a time until enough have gone out, so a blocked one never uses up a place
         for row in store.all("found")[: limit or settings["run"]["max_prepared_per_run"]]:
+            if enough():
+                break
             job = as_job(row)
 
             def work():
@@ -197,20 +250,42 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
                 store.set(job["key"], status, reason, packet)
                 return status
             status = guarded(store, job["key"], work)
-            tally[status] = tally.get(status, 0) + 1
             say(f"  prepared {job['company']}: {job['title']} -> {status}")
-            breaker.saw(status)
-        if held := settings["run"]["mode"] == "auto" and ops.sending_held(store):
-            say(f"Not sending: {held}")
-        # best matches first, in case a company fills up
-        for row in [] if held else sorted(store.all("ready"), key=lambda r: json.loads(r["packet"]).get("fit", {}).get("fit") != "good"):
-            job = as_job(row)
-            if why := store.similar(store.get(job["key"]), *repeat_rules):
-                store.set(job["key"], "needs_you", why)
-                tally["needs_you"] = tally.get("needs_you", 0) + 1
-                continue
-            status = guarded(store, job["key"], lambda: finish(job, json.loads(row["packet"]), page, settings, store))
-            tally[status] = tally.get(status, 0) + 1
-            say(f"  finished {job['company']}: {job['title']} -> {status}")
-            breaker.saw(status)
+            if status == "ready" and not held():
+                complete(store.get(job["key"]))
+            else:
+                count(status)
+    return tally
+
+
+def can_finish(row, settings):
+    """Nothing is left to answer, and it's either cleared to send or only waiting for an emailed code."""
+    packet = json.loads(row["packet"] or "{}")
+    if not packet.get("fields") or any(f["ask"] for f in packet["fields"]):
+        return False
+    return row["status"] == "ready" and may_send(packet, settings) or row["status"] == "needs_you" and row["reason"] == forms.CODE
+
+
+def finish_with_you(settings, store, say=print):
+    """Sends what's ready in a window you can see, so you can type in any code a site emails you."""
+    if settings["run"]["mode"] != "auto":
+        raise SystemExit("It's in practice mode, so nothing can be sent.")
+    if store.flag("paused") == "yes":
+        raise SystemExit("Paused. Run `applier resume` first.")
+    tally = {}
+    rows = [r for r in store.all("ready") + store.all("needs_you") if can_finish(r, settings)]
+    say(f"{len(rows)} to send.")
+    for row in rows:
+        job, packet = as_job(row), json.loads(row["packet"])
+        say(f"{job['company']}: {job['title']}")
+        if why := store.similar(row, settings["jobs"]["again_after_days"], settings["jobs"]["ask_after_per_company"]):
+            store.set(job["key"], "needs_you", why)
+            status = "needs_you"
+        else:
+            if row["status"] != "ready":
+                store.set(job["key"], "ready", "trying again with you there")
+            with forms.browser_page(True) as page:
+                status = guarded(store, job["key"], lambda: finish(job, packet, page, settings, store, person=True))
+        tally[status] = tally.get(status, 0) + 1
+        say(f"  {status}")
     return tally

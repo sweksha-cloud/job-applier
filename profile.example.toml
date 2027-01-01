@@ -45,6 +45,14 @@ how_heard = "Job board | Other"   # tries each in order when it's a dropdown
 "winter 2028" = "December 20, 2027"
 "spring 2028" = "December 20, 2027"
 
+# Standing answers, so the same questions don't stop every application. Leave one out to be asked each time.
+[defaults]
+# disability = "No"
+# contract_limits = "No"         # a non-compete or anything else that limits where you can work
+# text_messages = "No"           # consent to texts
+# nothing_to_add = "N/A"         # required "anything else?" boxes, and "if yes, explain" after a No
+# agree = ["privacy", "truth"]   # privacy notices, and "my answers are true". Anything beyond that is still asked.
+
 [resumes]
 # role type = path to the PDF. "default" is used when a type has no resume.
 default = ""

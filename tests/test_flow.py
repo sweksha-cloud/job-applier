@@ -192,6 +192,15 @@ def test_bot_check_after_submit_is_marked_unsure(page, greenhouse):
     assert pipeline.finish(job, packet, page, FakeSettings("auto", tmp), store) == "unsure"
 
 
+def test_emailed_code_means_not_sent(page, greenhouse):
+    job, packet, store, tmp = greenhouse
+    job = {**job, "url": job["url"] + "#code"}
+    page.goto("about:blank")
+    assert pipeline.finish(job, packet, page, FakeSettings("auto", tmp), store) == "needs_you"
+    assert page.evaluate("window.sent") == 1
+    assert store.get(job["key"])["submitted"] is None and not store.sent()
+
+
 def test_changed_form_is_prepared_again(page, greenhouse):
     job, packet, store, tmp = greenhouse
     packet["fields"][-1]["label"] = "Something else"

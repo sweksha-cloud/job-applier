@@ -45,7 +45,7 @@ if moment == "seed":
         forms.open_form(page, job)
         fields = [{"id": f.id, "label": f.label, "options": f.options, "value": answers.get(f.label)} for f in forms.read_fields(page, "greenhouse", CHOICES)]
     store.add(job)
-    store.set(job["key"], "ready", "", {"fields": fields})
+    store.set(job["key"], "ready", "", {"fields": fields, "fit": {"fit": "good"}})
 elif moment == "AI down":
     for i in range(5):
         store.add({"key": f"greenhouse:{i + 10}", "company": f"C{i}", "title": "Intern", "url": site, "role": "SWE", "site": "greenhouse"})

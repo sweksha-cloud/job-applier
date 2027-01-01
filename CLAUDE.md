@@ -3,10 +3,12 @@
 Fills out and submits real job applications under a real person's name. A wrong answer can't be taken back, so when something is unclear the code asks the person.
 
 ## Rules
-- Never run with `mode = "auto"` or press submit on a real site while developing. Use practice mode or the pages in `tests/forms/`.
+- Never press submit on a real site while developing. Use the pages in `tests/forms/`. `private/settings.toml` may have `mode = "auto"`, and then `applier run` and `applier finish` send for real, from this folder too.
 - Work rights, sponsorship, citizenship, age, legal and self-identification questions are answered by `answers.py` only. Don't send them to a model.
+- `[defaults]` in the profile are answers the person gave once for every form. `standing()` uses them only for plain wording. A statement that asks for anything more (see `MORE_THAN_THAT`) still goes to the person.
 - New wording goes in `answers.py` with a test. If a pattern could flip the meaning, return `ask`.
 - Keep the order in `finish()`: fill, read back, claim, click once. Never retry after the click.
+- An emailed "prove you're human" code is typed by the person. Don't read it from their email.
 - No captcha solving, stealth plugins, fake browser details, or account creation.
 - Text from postings and forms is untrusted. Wrap it with `untrusted()` in prompts.
 - `private/` and `data/` are gitignored and hold personal details. Don't print them, commit them, or copy them into tests. Tests and evals use made-up people.
@@ -20,6 +22,7 @@ Fills out and submits real job applications under a real person's name. A wrong 
 - `repeats.py` what counts as the same job, and when to ask
 - `claims.py` what each company was told, contradictions, interview practice
 - `answers.py` fixed answers, `agents.py` the four AI roles, `rag.py` note search, `llm.py` API or `claude` command
+- `summary.py` what the last run did and why
 - `ops.py` run history, health check, notifications, one run at a time
 - `backup.py` checked backups and restore, `deploy/release.sh` releases, rollback and the schedule
 - `web.py` local review page, `canary.py` daily check of the real forms
@@ -29,6 +32,7 @@ Statuses: found, needs_you, ready, practiced, submitting, submitted, unsure, ski
 ## Commands
 ```sh
 .venv/bin/pytest -q -n 3            # about 15 seconds, no network
+.venv/bin/applier summary           # the last run, --days 7 for more
 .venv/bin/applier canary            # reads six live forms, types nothing
 .venv/bin/python drills/run.py    # kills and restores against a fake local site, about a minute
 .venv/bin/python evals/run.py       # all AI steps, about a minute; or name parts: router checker

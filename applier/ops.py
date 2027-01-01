@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+from . import summary
+
 # What I expect of it over four weeks. The part that may go wrong is the error budget.
 DAYS = 28
 RUNS_PROMISE = 0.90      # days with a good run. A laptop is sometimes closed.
@@ -21,6 +23,29 @@ def notify(text):
     if sys.platform == "darwin" and not os.environ.get("APPLIER_QUIET"):
         subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Job applier"', "-e", "end run", text],
                        capture_output=True, timeout=10)
+
+
+def stay_awake():
+    """Keeps the Mac from dozing off mid-run. Closing the lid still puts it to sleep."""
+    if sys.platform == "darwin":
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def show_summary(folder, port=8787):
+    """Opens the summary after the daily run. The page closes itself after 12 hours."""
+    if sys.platform != "darwin" or os.environ.get("APPLIER_QUIET"):
+        return
+    with open(folder / "web.log", "w") as log:
+        # its own session, or the scheduler would stop it together with the run
+        subprocess.Popen([sys.executable, "-m", "applier.cli", "web", "--hours", "12"], stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(20):
+        time.sleep(0.5)
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            subprocess.run(["open", f"http://127.0.0.1:{port}/summary"], capture_output=True, timeout=10)
+            return
+        except OSError:
+            continue
 
 
 def due(store, hour, now=None):
@@ -58,14 +83,20 @@ def wait_for_run(folder, settle=30, tries=120, pause=30):
 
 
 @contextmanager
-def recorded(store, folder, alert=notify):
-    """Wraps a run. A second run at the same time is refused, and a failed one is recorded and shown."""
+def only_one(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / "run.lock", "w") as lock:
+    with open(folder / "run.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("Another run is still going.")
+        yield
+
+
+@contextmanager
+def recorded(store, folder, alert=notify):
+    """Wraps a run. A second run at the same time is refused, and a failed one is recorded and shown."""
+    with only_one(folder):
         run, result = store.start_run(os.environ.get("APPLIER_VERSION", "")), {}
         try:
             yield result
@@ -74,9 +105,8 @@ def recorded(store, folder, alert=notify):
             alert(f"The run failed: {error}"[:150])
             raise
         store.end_run(run, "ok", ", ".join(f"{n} {status}" for status, n in result.items()) or "nothing to do")
-        waiting = result.get("needs_you", 0)
-        if waiting:
-            alert(f"{waiting} application{'s' if waiting > 1 else ''} waiting for your answers")
+        if said := summary.short(summary.build(store)):
+            alert(said)
 
 
 def promises(store):

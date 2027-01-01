@@ -21,5 +21,6 @@ for (const i of document.querySelectorAll('[role=combobox]')) i.addEventListener
 });
 window.sent = 0;
 document.getElementById('go').onclick = () => { window.sent++; if (!location.hash) document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  if (location.hash === '#code') document.body.insertAdjacentHTML('beforeend', '<p>A verification code was sent to ana@example.com. To submit your application, enter the 8-character code to confirm you\'re a human.</p>');
   if (location.hash === '#puzzle') { const f = document.createElement('iframe'); f.src = 'about:blank#bframe'; f.title = 'recaptcha challenge'; f.width = 400; f.height = 580; document.body.append(f); } };
 </script>

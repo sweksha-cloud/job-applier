@@ -1,6 +1,6 @@
 import pytest
 
-from applier.answers import Field, bans_ai, citizens_only, from_rules, give, lowest_hourly, pay_answer
+from applier.answers import Field, bans_ai, citizens_only, from_rules, give, leftover, lowest_hourly, pay_answer, settle
 from applier.store import Store
 
 PROFILE = {
@@ -27,6 +27,7 @@ def answer(label, options=YN, required=True, kind="choice", profile=PROFILE, sto
     ("As of today's date, are you legally authorized to work in the country in which the position is located?", "Yes"),
     ("Will you now or in the future require visa sponsorship? (e.g H1B visa)", "No"),
     ("Are you at least 18 years old?", "Yes"),
+    ("Are you over the age of 18?", "Yes"),
     ("Have you previously worked at Acme?", "No"),
 ])
 def test_known_wording(label, expected):
@@ -175,3 +176,79 @@ def test_relocating_and_showing_work(question, expected):
     shape = {"options": [], "kind": "text"} if "Github" in question else {}
     got = answer(question, profile=profile, **shape)
     assert (got.value if got else None) == expected
+
+
+# ---------- answers given once for every application ----------
+
+ONCE = {**PROFILE, "education": {"degree": "Bachelor's", "major": "Computer Science", "graduation": "May 2028"},
+        "preferences": {"start_dates": {"summer 2027": "May 27, 2027"}, "end_date": "August 18, 2027"},
+        "defaults": {"disability": "No", "contract_limits": "No", "text_messages": "No", "nothing_to_add": "N/A", "agree": ["privacy", "truth"]}}
+DISABLED = ["Yes, I have a disability, or have had one in the past", "No, I do not have a disability and have not had one in the past", "I do not want to answer"]
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    ("Have you been diagnosed with any disability or impairment?", ["Yes", "No", "I don't wish to answer"], "No"),
+    ("Please check one of the boxes below:", DISABLED, DISABLED[1]),
+    ("Disability Status", DISABLED, DISABLED[1]),
+    ("Do you have any contractual restrictions on your employment?", YN, "No"),
+    ("Are you subject to a non-compete or other agreement that would limit your work here?", YN, "No"),
+    ("Phone Number", ["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"], "No - I do not consent to receiving text messages"),
+    ("Do you consider yourself a member of the Lesbian, Gay or Bisexual (LGB) community?", ["Yes", "No", "I don't wish to answer"], "I don't wish to answer"),
+    ("I certify that the information on this application is correct and that false statements may end my employment.", YN, "Yes"),
+    ("Your personal data will be processed by Acme to manage recruiting, and kept for two years.", ["Acknowledge"], "Acknowledge"),
+    ("Will you be entering your junior or senior year in Fall 2027?", YN, "Yes"),
+    ("Are you currently enrolled in a graduate program (e.g., Master’s, PhD, or other post-baccalaureate program)?", YN, "No"),
+    ("Are you able to work a full-time, 3-month (12-week) internship during the Summer of 2027?", YN, "Yes"),
+])
+def test_standing_answers(label, options, expected):
+    assert answer(label, options, profile=ONCE).value == expected
+
+
+@pytest.mark.parametrize("label,options", [
+    ("Do you need an accommodation for a disability?", YN),
+    ("Are you currently enrolled in a graduate program or an undergraduate program?", YN),
+    ("Do you have a confidentiality agreement or contract that would limit your work?", YN),
+    ("Are you not bound by any non-compete?", YN),
+    ("I certify my answers are true and agree to binding arbitration.", YN),
+    ("I certify that the information is true and authorize a background check.", YN),
+    ("I certify that my application is accurate and was completed without AI.", YN),
+    ("I certify that my answers are correct and entirely my own work.", YN),
+    ("I agree to the privacy policy and to receive marketing emails.", ["I agree"]),
+    ("I certify that this information is true.", ["True", "False"]),
+    ("Are you able to work a full-time, 16-week internship during the Summer of 2027?", YN),
+])
+def test_anything_beyond_the_standing_answers_is_still_asked(label, options):
+    got = answer(label, options, profile=ONCE)
+    assert got is None or got.value is None and got.ask
+
+
+def test_standing_answers_are_only_used_when_given():
+    assert answer("Do you have any contractual restrictions on your employment?") is None
+    assert answer("Have you been diagnosed with any disability?", ["Yes", "No", "I don't wish to answer"]).value == "I don't wish to answer"
+
+
+def test_a_job_for_another_class_year_is_stopped():
+    got = answer("Will you be entering your freshman, sophomore, or junior year of your undergraduate degree program in Fall 2027?", profile=ONCE)
+    assert got.value == "No" and "senior" in got.stop
+
+
+def test_listed_majors_are_checked_against_the_posting():
+    box = Field("x", "Are you pursuing an undergraduate degree in one of the related fields listed in the Minimum Qualifications section above?", "choice", True, YN)
+    given = from_rules(box, ONCE, Store(":memory:"), "Acme")
+    assert settle(box, given, ONCE, "A degree in robotics, computer science or similar", "").value == "Yes"
+    assert settle(box, given, ONCE, "A degree in biology", "").ask
+
+
+@pytest.mark.parametrize("label,before,expected", [
+    ('If you answered, "yes" to the previous question, please provide additional context below.', "No", "N/A"),
+    ('If you answered, "yes" to the previous question, please provide additional context below.', "N/A-I am a US citizen or US Resident", "N/A"),
+    ('If you answered, "yes" to the previous question, please provide additional context below.', "Yes", None),
+    ("If you answered yes to any question above, explain.", "No", None),
+    ("If no, please explain.", "No", None),
+    ("Is there anything else you want us to know?", None, "N/A"),
+    ("Anything interesting about yourself you want us to know?", None, None),
+])
+def test_leftover_boxes(label, before, expected):
+    given = leftover(Field("x", label, "long_text", True), ONCE, {"value": before, "ask": "", "options": YN} if before else None)
+    assert (given.value if given else None) == expected
+    assert leftover(Field("x", label, "long_text", True), PROFILE) is None

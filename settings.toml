@@ -5,6 +5,8 @@
 mode = "practice"
 daily_limit = 5
 max_prepared_per_run = 10
+# In auto mode only these matches go out by themselves. The rest wait for your yes.
+send_fits = ["good"]
 # Answers written from your notes wait for you to read them. Add "experience" or
 # "motivation" here to let that kind go out unread once it passes its checks.
 send_unread = []
@@ -12,11 +14,14 @@ send_unread = []
 [jobs]
 feed = "https://sweksha-cloud.github.io/internship-radar/postings.json"
 sites = ["greenhouse", "lever", "ashby"]
-roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE", "PM", "Data", "Solutions"]
+# Machine learning and data jobs are off for now. To bring them back, add "Data" here
+# and take the last six words out of exclude_title_words.
+roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE", "PM", "Solutions"]
 seasons = []                  # empty means any term
 include_places = []
 exclude_companies = []
-exclude_title_words = ["phd", "master's", "senior", "unpaid"]
+exclude_title_words = ["phd", "master's", "senior", "unpaid",
+  "machine learning", " ml ", "data scien", "data engineer", "data analy", "analytics"]
 max_age_days = 21
 # A role posted all year: wait this long after applying, then ask before applying again.
 again_after_days = 180

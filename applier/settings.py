@@ -16,6 +16,9 @@ class Settings:
     def __init__(self, root=ROOT):
         self.root = Path(root)
         self.raw = tomllib.loads((self.root / "settings.toml").read_text())
+        mine = self.root / "private" / "settings.toml"   # your own choices, kept out of git
+        for part, values in (tomllib.loads(mine.read_text()) if mine.exists() else {}).items():
+            self.raw.setdefault(part, {}).update(values)
         missing = [f"{part}.{key}" for part, keys in NEEDED.items() for key in keys if key not in self.raw.get(part, {})]
         if missing:
             raise SystemExit("settings.toml is missing: " + ", ".join(missing))

@@ -132,8 +132,7 @@ class Store:
             return False
         with self.db:
             self.db.execute("begin immediate")
-            midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0).astimezone(timezone.utc)
-            sent = self.db.execute("select count(*) from jobs where submitted >= ?", (midnight.isoformat(timespec="seconds"),)).fetchone()[0]
+            sent = self.sent_today()
             if sent >= daily_limit:
                 return False
             changed = self.db.execute("update jobs set status='submitting', submitted=?, updated=? where key=? and status='ready'",
@@ -141,6 +140,10 @@ class Store:
             if changed:
                 self._note("sending", job)
             return changed == 1
+
+    def sent_today(self):
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0).astimezone(timezone.utc)
+        return self.db.execute("select count(*) from jobs where submitted >= ?", (midnight.isoformat(timespec="seconds"),)).fetchone()[0]
 
     def release(self, key):
         """Nothing was sent after all."""

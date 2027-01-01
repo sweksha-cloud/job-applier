@@ -34,9 +34,9 @@ def test_three_failures_in_a_row_stop_the_run():
 def test_runs_are_recorded_and_failures_are_shown(tmp_path):
     store, shown = make(), []
     assert ops.problems(store) == ["it has never run"]
-    with ops.recorded(store, tmp_path, shown.append) as result:
-        result["needs_you"] = 2
-    assert ops.problems(store) == [] and "2 applications" in shown[0]
+    with ops.recorded(store, tmp_path, shown.append):
+        store.set("lever:1", "needs_you", "2 questions for you")
+    assert ops.problems(store) == [] and shown[0] == "1 waiting for you"
     with pytest.raises(ValueError), ops.recorded(store, tmp_path, shown.append):
         raise ValueError("boom")
     assert "boom" in ops.problems(store)[0] and "boom" in shown[1]
