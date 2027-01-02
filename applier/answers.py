@@ -15,6 +15,7 @@ class Field:
     required: bool = False
     options: list = field(default_factory=list)
     number: bool = False   # the box only takes a number
+    note: str = ""         # small text under the question
 
 
 @dataclass
@@ -91,6 +92,9 @@ def give(field, value, source):
     if field.options:
         # "Job board | Other" means: try Job board first, then Other
         option = next((o for o in (pick(field.options, v) for v in value.split("|")) if o), None)
+        if option is None and source == "education.graduation" and month(value) and not re.search(r"master|phd|doctor", field.label.lower()):
+            year, number = month(value)
+            option = pick(field.options, f"{number + 1:02d}/{year}")   # "05/2028"
         if option is None:
             return Answer(source=source, ask=f"none of the choices clearly matches your saved answer ({source})")
         value = [option] if field.kind == "choices" else option
@@ -245,6 +249,28 @@ MORE_THAN_THAT = (r"arbitrat|waiv|releas|at-will|background|criminal|convict|dru
 AGREES = r"^(yes|i (agree|acknowledge|consent|confirm|certify|accept|understand|have read)|agree|acknowledged?|accept|confirm|consent)\b"
 
 
+STATES = ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|"
+          "Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|"
+          "Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming")
+IN_US = re.compile(rf"\b({STATES}|United States|U\.S\.|D\.C\.|San Francisco|Bay Area|Los Angeles|Chicago|Seattle|Boston|Austin|San Jose)|,\s*(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|"
+                   r"N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b")
+
+
+def us_place(field, text):
+    """Is this only asking if you'd work in person somewhere in the US? A place it doesn't know is left for you."""
+    label = clean(field.label)
+    if {o.strip(" .").lower() for o in field.options} != {"yes", "no"} or len(text) > 200:
+        return False
+    if not re.match(r"(are|would|will) you (be )?(willing|able|open|comfortable)\b.*\b(work|reloca)|can you work\b|are you willing and able to work\b", text):
+        return False
+    if re.search(r"\b(not|without|outside|abroad|international|canada|mexico|travel|currently|already|weekends?|nights?|overtime|shifts?|unpaid|expense|own cost|"
+                 r"clearance|visa|sponsor|remote(ly)?|year[- ]round|semester|school year|part[- ]time)\b", text):
+        return False
+    if re.search(r"\b(in|from|to|near|at) (the |our )?[A-Z]", label):
+        return bool(IN_US.search(label))
+    return bool(re.search(r"in[- ]person|on-?site|in[- ]office|\breloca", text))
+
+
 def standing(field, text, wants):
     """Answers you gave once for every application ([defaults] in the profile), or None."""
     choices = " ".join(field.options).lower()
@@ -261,6 +287,20 @@ def standing(field, text, wants):
             and re.search(r"contractual (restriction|limitation|obligation)|non-?compete|(agreement|contract|obligation).*\b(restrict|limit|prevent|prohibit|interfere|conflict)", text) \
             and not re.search(r"confidential|non-?disclos|\bnda\b|invention|criminal|convict|clearance|visa|sponsor", text):
         return give(field, wants["contract_limits"], "defaults.contract_limits")
+    if field.options and wants.get("us_government") and len(text) < 160 and not negative \
+            and re.match(r"(prior|previous|past|current|(have|are|were) you|do you have)\b.*\b(u\.?s\.?|united states|federal) government\b", text) \
+            and re.search(r"employ|work", text) and not re.search(r"contractor|family|relative|clearance|restrict|authoriz|eligib|sponsor", text):
+        return give(field, wants["us_government"], "defaults.us_government")
+    if wants.get("anywhere_in_us") and us_place(field, text):
+        return give(field, wants["anywhere_in_us"], "defaults.anywhere_in_us")
+    if field.note and re.search(r"consent|privacy|data|agree", text):
+        text = f"{text} {clean(field.note).lower()}"   # a title like "Data consent" doesn't say what you'd agree to
+    if field.options and len(text) < 600 and re.search(r"(contact|reach out|email|notify|consider|keep|retain|store)\b.*\b(job|role|position|career|employment|future) ?(opportunit|opening|role|position)", text):
+        choice = wants.get("future_jobs")
+        fits = [o for o in field.options if re.search(AGREES if choice == "Yes" else r"^(no|i (do not|don['’]t))\b", o.strip().lower())]
+        if choice and len(fits) == 1:
+            return Answer(fits if field.kind == "choices" else fits[0], "defaults.future_jobs")
+        return Answer(ask=f"they ask: {clean(field.note or field.label)[:240]}")
     if field.required and field.options and not re.search(MORE_THAN_THAT, text) and not re.search(AI_WORDS, text):
         truth = re.search(r"\b(certify|confirm|attest|declare|affirm|acknowledge|agree)\b.*\b(true|correct|accurate|complete|truthful)\b", text) and re.search(r"application|information|answers", text)
         privacy = re.search(r"privacy (notice|policy|statement)|personal (data|information)", text) and re.search(r"collect|process|acknowledg|consent|agree|read", text)
@@ -282,6 +322,19 @@ def leftover(field, profile, before=None):
     if re.search(r"(anything|something) else\b|additional (information|comments|requirements)|elaborate on any", text) and not re.search(r"interest|about yourself|why|project|experience", text):
         return Answer(filler, "nothing to add")
     return None
+
+
+def status_from_list(field, facts):
+    """Picks "green card holder" or "U.S. citizen" when the choices spell out each status."""
+    if field.kind != "choice" or re.search(r"\b(not|sponsor|visa)\b|belarus|iran|cuba", clean(field.label).lower()):
+        return None
+    citizen = [o for o in field.options if re.search(r"(u\.?s\.?|united states) citizen", o.lower())]
+    resident = [o for o in field.options if re.search(r"permanent residen|green card", o.lower()) and not re.search(r"\bnot\b|citizen", o.lower())]
+    if len(citizen) != 1 or len(resident) != 1:
+        return None
+    if facts.get("us_citizen") == "Yes":
+        return Answer(citizen[0], "facts.us_citizen")
+    return Answer(resident[0], "facts.permanent_resident") if (facts.get("us_citizen"), facts.get("permanent_resident")) == ("No", "Yes") else None
 
 
 def class_year(graduation, fall):
@@ -369,6 +422,11 @@ def from_rules(field, profile, store, company=""):
         card = [o for o in field.options if re.search(r"green card|permanent resident", o.lower()) and not re.search(r"\bnot\b|require|need|will\b", o.lower())]
         if len(card) == 1 and field.kind == "choice":
             return Answer(card[0], "facts.permanent_resident")
+    listed = status_from_list(field, facts)
+    if listed is not None:
+        return listed
+    if re.match(r"(do you|are you) (currently )?(reside|residing|live|living|located) in the (u\.?s\.?|united states)\.?( of america)?\??$", text) and contact.get("country") == "United States":
+        return give(field, "Yes", "contact.country")
     rights = work_rights(text, facts)
     if rights:
         value, source = rights

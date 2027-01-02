@@ -11,7 +11,7 @@ from applier.store import Store
 home, site, moment = sys.argv[1:]
 assert site.startswith("http://127.0.0.1:")
 CHOICES = {"question_1": ["Yes", "No"], "question_2": ["Yes", "No"]}
-jobs.find = lambda rules, rows=None: ([], {})
+jobs.find = lambda rules, rows=None, others=None: ([], {})
 jobs.greenhouse_options = lambda job: CHOICES
 jobs.description = lambda job: "A software internship."
 

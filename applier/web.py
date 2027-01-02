@@ -31,7 +31,7 @@ e = html.escape
 def list_page(store, token):
     parts = [f"<div class=top><h1>Applications</h1><form method=post action=/pause><input type=hidden name=token value={token}>"
              f"<button>{'Resume' if store.flag('paused') == 'yes' else 'Pause everything'}</button></form></div>"]
-    parts.append("<p><a href='/waiting'>Waiting for you</a> · <a href='/summary'>Last run</a> · <a href='/reliability'>Reliability</a></p>")
+    parts.append("<p><a href='/waiting'>Waiting for you</a> · <a href='/outside'>Apply yourself</a> · <a href='/summary'>Last run</a> · <a href='/reliability'>Reliability</a></p>")
     rows = store.all()
     if not rows:
         parts.append("<p>Nothing yet. Run <code>applier run</code> to look for jobs.</p>")
@@ -43,8 +43,21 @@ def list_page(store, token):
     return "".join(parts)
 
 
-def summary_page(store, days=None):
-    found = summary.build(store, days)
+def hand_rows(rows, token):
+    """Jobs to do by hand, each with its link and two buttons."""
+    return "".join(f"<div class=job><a href='{e(r['url'])}' target=_blank rel=noreferrer>{e(r['company'])}: {e(r['title'])}</a> <span class=dim>{e(r['role'])}</span><div class=dim>{e(r['place'])}</div>"
+                   f"<form method=post action=/outside class=row><input type=hidden name=token value={token}><input type=hidden name=url value='{e(r['url'])}'>"
+                   "<button name=do value=applied>I applied</button><button name=do value=no>Not for me</button></form></div>" for r in rows)
+
+
+def outside_page(store, token, near=()):
+    rows = summary.by_hand(store, near)
+    top = "<p><a href='/'>All applications</a> · <a href='/summary'>Last run</a></p>"
+    return top + f"<h1>Apply yourself ({len(rows)})</h1><p>These fit your rules, but they're on sites this can't fill out.</p>" + hand_rows(rows, token)
+
+
+def summary_page(store, days=None, token="", near=()):
+    found = summary.build(store, days, near)
     parts = [f"<p><a href='/'>All applications</a> · <a href='/waiting'>Waiting for you</a> · <a href='/summary{'' if days else '?days=7'}'>{'Last run' if days else 'Last 7 days'}</a></p>"
              f"<h1>{e(summary.heading(found))}</h1><p>{found['week']} sent in the last 7 days, {found['total']} in total. {found['untouched']} still to look at.</p>"]
     for name, title in summary.GROUPS.items():
@@ -54,6 +67,8 @@ def summary_page(store, days=None):
         roles = ", ".join(f"{n} {role}" for role, n in found["roles"].most_common()) if name == "sent" else ""
         parts.append(f"<h2>{title} ({len(rows)})</h2>" + (f"<p class=dim>{e(roles)}</p>" if roles else ""))
         parts += [f"<div class=job><a href='/job?key={quote(r['key'])}'>{e(r['company'])}: {e(r['title'])}</a> <span class=dim>{e(r['role'])}</span><div class=dim>{e(r['why'])}</div></div>" for r in rows]
+    if found["hand"]:
+        parts.append(f"<h2>Apply yourself ({found['hand_new']} new)</h2><p>On sites this can't fill out. <a href='/outside'>See all {len(found['hand'])}</a></p>" + hand_rows(found["hand"][:10], token))
     return "".join(parts) + (f"<p class=dim>{e(found['search'])}</p>" if found["search"] else "")
 
 
@@ -231,7 +246,9 @@ def serve(settings, port=8787, hours=None):
                 return self.reply(list_page(store, token))
             if url.path == "/summary":
                 days = parse_qs(url.query).get("days", [""])[0]
-                return self.reply(summary_page(store, int(days) if days.isdigit() else None))
+                return self.reply(summary_page(store, int(days) if days.isdigit() else None, token, settings["jobs"].get("near", [])))
+            if url.path == "/outside":
+                return self.reply(outside_page(store, token, settings["jobs"].get("near", [])))
             if url.path == "/waiting":
                 return self.reply(waiting_page(settings, store, token))
             if url.path == "/reliability":
@@ -251,6 +268,9 @@ def serve(settings, port=8787, hours=None):
             if self.path == "/pause":
                 store.flag("paused", "no" if store.flag("paused") == "yes" else "yes")
                 return self.go("/")
+            if self.path == "/outside":
+                store.close_outside(form.get("url", [""])[0], form.get("do") == ["applied"])
+                return self.go("/outside")
             if self.path == "/waiting":
                 save_all(store, form)
                 if form.get("then") == ["send"] and settings["run"]["mode"] == "auto":

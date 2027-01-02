@@ -1,4 +1,5 @@
 """Application history. One row per job, so nothing is ever applied to twice."""
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,8 @@ alter table jobs add column term text default '';
 alter table jobs add column approved int default 0;
 """, """
 create table practice (key text primary key, at text, cards text);
+""", """
+create table outside (url text primary key, company text, title text, role text, place text, term text, posted text, seen text, status text default '');
 """]
 # found -> skipped | needs_you | ready -> practiced | submitting -> submitted | unsure
 DONE = ("submitting", "submitted", "unsure", "applied_by_you", "dismissed")
@@ -80,8 +83,8 @@ class Store:
         if row and not row["term"] and job["term"] and row["status"] not in repeats.APPLIED:
             with self.db:
                 self.db.execute("update jobs set term=? where key=?", (job["term"], job["key"]))
-        company = repeats.company_name(job["company"])
-        rows = [r for r in self.db.execute("select * from jobs") if r["key"].split("@")[0] == job["key"] or repeats.company_name(r["company"]) == company]
+        me = (job["company"], job["url"])
+        rows = [r for r in self.db.execute("select * from jobs") if r["key"].split("@")[0] == job["key"] or repeats.same_company(me, (r["company"], r["url"]))]
         verdict, why = repeats.check(job, rows, again_after)
         if verdict == "skip":
             return False
@@ -102,7 +105,41 @@ class Store:
             return ""
         mine = {**dict(job), "key": job["key"].split("@")[0]}
         rows = [r for r in self.all() if r["key"] != job["key"] and r["status"] in repeats.APPLIED]
-        return repeats.check(mine, rows, again_after)[1] or repeats.too_many(job["company"], rows, per_company, again_after, stated)
+        return repeats.check(mine, rows, again_after)[1] or repeats.too_many(job["company"], rows, per_company, again_after, stated, url=job["url"])
+
+    def set_outside(self, rows):
+        """Jobs on sites this can't fill out, for you to do by hand. Replaces the ones that have left the feed. Returns how many are new."""
+        had = {r["url"]: r for r in self.db.execute("select * from outside")}
+        mine = [dict(r) for r in self.all()]
+        kept, new = {}, 0
+        for row in rows:
+            same = (repeats.company_name(row["company"]), repeats.role_words(row["title"]), row["term"])
+            if same in kept or row["url"] in kept.values() or repeats.check({**row, "key": row["url"]}, mine, 180)[0] == "skip":
+                continue
+            kept[same] = row["url"]
+            if row["url"] not in had:
+                new += 1
+                with self.db:
+                    self.db.execute("insert into outside values(?,?,?,?,?,?,?,?,'')", (row["url"], row["company"], row["title"], row["role"], row["place"], row["term"], row["posted"], now()))
+        with self.db:
+            self.db.executemany("delete from outside where url=? and status=''", [(url,) for url in had if url not in kept.values()])
+        return new
+
+    def outside(self):
+        return self.db.execute("select * from outside where status='' order by posted desc").fetchall()
+
+    def close_outside(self, url, applied):
+        """You applied there yourself, or don't want it. Applied ones count like any other, so they aren't applied to twice."""
+        row = self.db.execute("select * from outside where url=? and status=''", (url,)).fetchone()
+        if not row:
+            return
+        with self.db:
+            self.db.execute("update outside set status=? where url=?", ("applied" if applied else "dismissed", url))
+            if applied:
+                key = "web:" + hashlib.sha256(url.encode()).hexdigest()[:16]
+                self.db.execute("insert or ignore into jobs(key,company,title,url,role,site,status,term,created,updated,submitted) values(?,?,?,?,?,'web','applied_by_you',?,?,?,?)",
+                                (key, row["company"], row["title"], url, row["role"], row["term"], now(), now(), now()))
+                self.db.execute("insert into events values(?,?,?,?)", (now(), key, "applied_by_you", "you applied on their site"))
 
     def approve(self, key):
         """You want this one even though it looks like a repeat."""

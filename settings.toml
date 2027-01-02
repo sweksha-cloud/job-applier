@@ -20,6 +20,8 @@ roles = ["SWE", "AI/ML", "DevOps/SRE", "FDE", "PM", "Solutions"]
 seasons = []                  # empty means any term
 include_places = []
 exclude_companies = []
+# Jobs on sites this can't fill out are listed for you. Places here come first, like ["San Jose", ", CA", "Remote"].
+near = []
 exclude_title_words = ["phd", "master's", "senior", "unpaid",
   "machine learning", " ml ", "data scien", "data engineer", "data analy", "analytics"]
 max_age_days = 21

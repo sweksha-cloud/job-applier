@@ -113,7 +113,7 @@ def command():
             store.flag("trusted_since", datetime.now(timezone.utc).isoformat(timespec="seconds"))
         print("Paused." if args.command == "pause" else "Running again.")
     elif args.command == "summary":
-        print(summary.text(summary.build(store, args.days)))
+        print(summary.text(summary.build(store, args.days, settings["jobs"].get("near", []))))
     elif args.command == "finish":
         with ops.only_one(settings.data):
             backup.make(settings.data)
@@ -142,7 +142,7 @@ def command():
             except pipeline.Stopped as stop:
                 sys.exit(f"Stopped early: {stop}")
             finally:
-                print("\n" + summary.text(summary.build(store)))
+                print("\n" + summary.text(summary.build(store, near=settings["jobs"].get("near", []))))
                 if args.daily_after is not None:
                     ops.show_summary(settings.data)
         elif args.command == "interview":

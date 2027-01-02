@@ -119,7 +119,7 @@ deploy/release.sh schedule    # runs at 10:00 or later that day, and checks at 1
 deploy/release.sh rollback    # back to the version before
 ```
 
-After each daily run, a summary opens in your browser with a link to whatever is waiting for you.
+After each daily run, a summary opens in your browser with a link to whatever is waiting for you. It also lists jobs that fit your rules but are on sites this can't fill out, so you can apply to those yourself.
 
 The daily run uses a released copy, so half-finished edits in this folder can't touch it.
 

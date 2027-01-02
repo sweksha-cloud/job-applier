@@ -47,6 +47,9 @@ how_heard = "Job board | Other"   # tries each in order when it's a dropdown
 
 # Standing answers, so the same questions don't stop every application. Leave one out to be asked each time.
 [defaults]
+# future_jobs = "No"          # may they contact you about other jobs later
+# us_government = "No"        # ever worked for the US government
+# anywhere_in_us = "Yes"      # work in person anywhere in the US
 # disability = "No"
 # contract_limits = "No"         # a non-compete or anything else that limits where you can work
 # text_messages = "No"           # consent to texts

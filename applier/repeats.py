@@ -24,6 +24,18 @@ def company_name(text):
     return re.sub(r"\b(inc|llc|ltd|corp|corporation|co|company)\b", "", re.sub(r"[^a-z0-9]+", " ", text.lower())).strip()
 
 
+def board_of(url):
+    """The company's own name on the job site. Feeds spell companies in more than one way, and this stays the same."""
+    found = re.search(r"greenhouse\.io/embed/job_app\?for=([\w-]+)|(?:greenhouse\.io|lever\.co|ashbyhq\.com)/([\w.%-]+)/", url or "")
+    return (found[1] or found[2]).lower() if found else ""
+
+
+def same_company(one, other):
+    """Takes two (name, url) pairs."""
+    boards = board_of(one[1]), board_of(other[1])
+    return company_name(one[0]) == company_name(other[0]) or bool(boards[0]) and boards[0] == boards[1]
+
+
 def role_words(title):
     """What's left of a title once the term, the year and different spellings are out of the way."""
     text = re.sub(r"\b20\d\d\b", " ", re.sub(TERM, " ", title.lower().replace("co-op", "coop")))
@@ -33,10 +45,10 @@ def role_words(title):
 
 def compare(job, row, again_after, today=None):
     """("skip", why), ("ask", why) or ("", "") for a job against one you already have."""
-    if company_name(job["company"]) != company_name(row["company"]):
+    same_link = job["key"] == row["key"].split("@")[0]
+    if not same_link and not same_company((job["company"], job.get("url")), (row["company"], dict(row).get("url"))):
         return "", ""
     mine, theirs = role_words(job["title"]), role_words(row["title"])
-    same_link = job["key"] == row["key"].split("@")[0]
     close = len(mine & theirs) / max(len(mine | theirs), 1)
     if not same_link and close < 0.6:
         return "", ""
@@ -72,10 +84,10 @@ def stated_limit(posting):
     return (words.get(found[1]) or int(found[1])) if found else None
 
 
-def too_many(company, rows, limit, days, stated=None, today=None):
+def too_many(company, rows, limit, days, stated=None, today=None, url=""):
     """Why another application to this company needs your okay, or an empty string."""
     since = (today or datetime.now(timezone.utc)) - timedelta(days=days)
-    sent = [r for r in rows if r["status"] in APPLIED and company_name(r["company"]) == company_name(company)
+    sent = [r for r in rows if r["status"] in APPLIED and same_company((company, url), (r["company"], dict(r).get("url")))
             and datetime.fromisoformat(r["submitted"] or r["updated"]) > since]
     if stated and len(sent) >= stated:
         return f"you've applied to {len(sent)} here, and the posting says the most is {stated}"

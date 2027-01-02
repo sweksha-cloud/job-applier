@@ -50,7 +50,8 @@ READ = r"""(site) => {
     const heading = wrap && wrap.querySelector('.application-label');
     if (!group && e.type !== 'file' && heading) label = text(heading);
     required = required || /[*✱]\s*$/.test(own) || /[*✱]\s*$/.test(label);
-    out.push({id, label, options, required, number: e.type === 'number' || ['numeric', 'decimal'].includes(e.inputMode),
+    const under = wrap && wrap.querySelector('[class*=question-description], .question-description');
+    out.push({id, label, options, required, note: text(under).slice(0, 1500), number: e.type === 'number' || ['numeric', 'decimal'].includes(e.inputMode),
       combo: e.getAttribute('role') === 'combobox', place: e.id === 'location-input', yesNo: yesNo.length > 0,
       kind: e.type === 'file' ? 'file' : e.type === 'checkbox' && !yesNo.length ? 'choices'
         : group || e.tagName === 'SELECT' || e.getAttribute('role') === 'combobox' ? 'choice' : e.tagName === 'TEXTAREA' ? 'long_text' : 'text'});
@@ -100,6 +101,7 @@ def read_fields(page, site, known_options=None):
     for raw in page.evaluate(READ, site):
         options = raw["options"] or (known_options or {}).get(raw["id"], [])
         field = Field(raw["id"], clean(raw["label"]), raw["kind"], raw["required"], options, raw["number"])
+        field.note = raw.get("note", "")
         if raw["combo"] and not options:
             field.kind = "text"
         field.combo, field.yes_no, field.place = raw["combo"], raw["yesNo"], raw["place"]

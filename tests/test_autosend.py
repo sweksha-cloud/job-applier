@@ -55,7 +55,7 @@ def world(tmp_path, monkeypatch):
 
     def go(*companies, **options):
         rows = [{"key": f"lever:{n}", "company": c, "title": "Intern", "url": "", "role": "SWE", "site": "lever"} for n, c in enumerate(companies)]
-        monkeypatch.setattr(jobs, "find", lambda rules: (rows, {}))
+        monkeypatch.setattr(jobs, "find", lambda rules, others=None: (rows, {}))
         # the newest is looked at first, so make the order the one given
         store.start_run()
         monkeypatch.setattr(Store, "all", lambda self, status=None, real=Store.all: sorted(real(self, status), key=lambda r: int(r["key"].split(":")[1])))

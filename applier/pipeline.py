@@ -197,8 +197,10 @@ def run(settings, store, ai, notes, limit=None, show=False, say=print):
     profile, tally, breaker = settings.profile(), {}, Breaker()
     if fixed := store.remember_sent():
         say(f"{fixed} sent before the database was restored. They're under \"Check these\" and won't be sent again.")
-    found, skipped = jobs.find(settings["jobs"])
+    others = []
+    found, skipped = jobs.find(settings["jobs"], others=others)
     new = sum(store.add(job, settings["jobs"]["again_after_days"]) for job in found)
+    store.set_outside(others)
     search = f"{len(found)} jobs match your rules, {new} new. Left out: " + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items(), key=lambda x: -x[1]))
     store.flag("last_search", search)
     say(search)

@@ -252,3 +252,55 @@ def test_leftover_boxes(label, before, expected):
     given = leftover(Field("x", label, "long_text", True), ONCE, {"value": before, "ask": "", "options": YN} if before else None)
     assert (given.value if given else None) == expected
     assert leftover(Field("x", label, "long_text", True), PROFILE) is None
+
+
+STATUS = ["A United States citizen or national", "A person lawfully admitted for permanent residence (i.e., “Green Card” holder)", "A refugee", "None of the above"]
+
+
+@pytest.mark.parametrize("facts,expected", [({"us_citizen": "No", "permanent_resident": "Yes"}, STATUS[1]), ({"us_citizen": "Yes"}, STATUS[0]), ({"us_citizen": "No"}, None), ({}, None)])
+def test_status_is_picked_from_a_list_that_spells_it_out(facts, expected):
+    got = answer("EXPORT CONTROLS - This position requires access to information that is subject to U.S. export controls.", STATUS, profile={**PROFILE, "facts": facts})
+    assert got.value == expected and bool(got.ask) is (expected is None)
+
+
+def test_living_here_and_numeric_graduation_dates():
+    here = {**PROFILE, "contact": {"country": "United States"}}
+    assert answer("Do you currently reside in the U.S.?", ["Yes.", "No, but I am planning to relocate.", "No."], profile=here).value == "Yes."
+    assert answer("Select your anticipated bachelor's degree graduation date", ["04/2028", "05/2028"]).value == "05/2028"
+    assert answer("Select your anticipated master's degree graduation date", ["04/2028", "05/2028"]).ask
+
+
+@pytest.mark.parametrize("label,sure", [
+    ("Are you willing to work in-person for 12 weeks during the internship?", True),
+    ("Can you work full-time in Washington, DC this summer?", True),
+    ("Are you able to work from our Denver, CO office?", True),
+    ("Can you work full-time in London this summer?", False),
+    ("Are you willing to relocate to Toronto?", False),
+    ("Are you willing to travel in Texas?", False),
+    ("Can you work in Austin, TX without visa sponsorship?", False),
+    ("Can you work part-time in Austin, TX during the semester?", False),
+])
+def test_anywhere_in_the_us_covers_only_us_places(label, sure):
+    got = answer(label, ["Yes", "No"], profile={"defaults": {"anywhere_in_us": "Yes"}})
+    assert bool(got and got.value == "Yes" and not got.ask) is sure
+
+
+@pytest.mark.parametrize("label,sure", [
+    ("Prior US Government Employment?", True), ("Have you ever worked for the U.S. government?", True),
+    ("Are you authorized to work by the US government?", False), ("Have any relatives worked for the US government?", False),
+])
+def test_government_work(label, sure):
+    got = answer(label, ["Yes", "No"], profile={"defaults": {"us_government": "No"}})
+    assert bool(got and got.source == "defaults.us_government") is sure
+
+
+def test_data_consent_is_judged_by_the_text_under_it():
+    wants = {"agree": ["privacy", "truth"]}
+    def ask(note, **more):
+        return from_rules(Field("x", "Data Consent", "choice", True, ["I agree", "No, I do not agree"], note=note), {"defaults": {**wants, **more}}, Store(":memory:"))
+    later = "Do you agree to allow Acme to contact you about job opportunities for up to 24 months?"
+    assert "24 months" in ask(later).ask
+    assert ask(later, future_jobs="Yes").value == "I agree" and ask(later, future_jobs="No").value == "No, I do not agree"
+    assert ask("We process your personal data as described in our privacy policy.").value == "I agree"
+    unclear = ask("")
+    assert unclear is None or unclear.value is None
